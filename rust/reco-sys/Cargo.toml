@@ -1,0 +1,12 @@
+[package]
+name = "reco-sys"
+description = "Raw bindings to the reco C library"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+links = "reco"
+
+[build-dependencies]
+bindgen = "0.72"
+cc = "1"
+pkg-config = "0.3"

@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.c  diff=cpp
+*.h  diff=cpp
+*.rs diff=rust
+rust/Cargo.lock linguist-generated=true

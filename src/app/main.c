@@ -1,0 +1,31 @@
+#include "config.h"
+#include "reco/reco.h"
+#include "tunnel.h"
+
+#include <stdio.h>
+#include <string.h>
+
+int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "--version") == 0) {
+        printf("reco %s\n", reco_version());
+        return 0;
+    }
+
+    struct tunnel_config config;
+    switch (config_parse(argc, argv, &config)) {
+    case CONFIG_OK:
+        break;
+    case CONFIG_HELP:
+        config_usage();
+        return 0;
+    case CONFIG_ERROR:
+        return 2;
+    }
+
+    reco_status status = reco_init();
+    if (status != RECO_OK) {
+        fprintf(stderr, "reco: %s\n", reco_status_text(status));
+        return 1;
+    }
+    return tunnel_run(&config) < 0 ? 1 : 0;
+}

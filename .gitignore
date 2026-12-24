@@ -1,0 +1,33 @@
+# Build results
+/build/
+/rust/target/
+/compile_commands.json
+*.o
+*.a
+*.so
+
+# Editors and tools
+/.cache/
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+
+# Debugging: network captures, crashes, fuzzer findings
+*.pcap
+*.pcapng
+core
+core.[0-9]*
+vgcore.*
+/crash-*
+/leak-*
+/timeout-*
+/oom-*
+/fuzz/corpus/
+
+# Never commit keys or personal settings
+*.key
+*.pem
+.env
+*.local
