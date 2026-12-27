@@ -1,6 +1,19 @@
-# API rules
+# C API
 
 These rules keep the C library easy to use from Rust, and testable without a network.
+
+## Reference
+
+The public API is `include/reco/reco.h`. The endpoint, the relay and the Rust crates use the library only
+through this file.
+
+| Function | Behaviour |
+| --- | --- |
+| `reco_init()` | Call once before anything else. Calling it again is harmless. |
+| `reco_version()` | Version of the library that is really linked, such as `0.1.0`. Never `NULL`. |
+| `reco_status_text()` | Short English text for a status. Never `NULL`, also for unknown values. |
+
+The values of `reco_status` are part of the ABI: only add new ones, never renumber.
 
 ## The core does no input or output
 
@@ -12,7 +25,7 @@ These rules keep the C library easy to use from Rust, and testable without a net
                 current time, passed in -> core
 ```
 
-So the Linux app can use `epoll`, a Rust program can use Tokio, and a test can use neither.
+So the Linux programs can use `epoll`, a Rust program can use Tokio, and a test can use neither.
 `make core-check` finds violations.
 
 ## Function signatures
@@ -30,13 +43,19 @@ So the Linux app can use `epoll`, a Rust program can use Tokio, and a test can u
 
 ## Adding a function
 
-1. Describe it in `include/reco/reco.h`, including who owns which memory.
-2. Write a test in `tests/test_<name>.c` and watch it fail.
-3. Write the code in `src/core/<name>.c`. The Makefile finds new files by itself.
-4. Wrap it in `rust/reco/src/lib.rs`, with a `// SAFETY:` comment at each `unsafe`.
+1. Declare it in `include/reco/reco.h` and describe it in the reference above, including who owns which
+   memory.
+2. Write a test in `tests/unit/test_<name>.c` and watch it fail.
+3. Write the code in a folder of `src/core`, such as `src/core/wire/<name>.c`. The Makefile finds new files by itself.
+4. Wrap it in `rust/reco/src/lib.rs`. All `unsafe` code stays in that crate.
 5. Run `make check`.
 
 ## Bytes on the wire
 
 Never send a struct directly. Write every field on its own, in a fixed byte order.
-Check every length before reading.
+Check every length before reading. The layout is in [protocol.md](../protocol.md).
+
+## Internal functions
+
+Functions in `src/platform` and `src/endpoint` return a descriptor or 0 on success and a negative value on
+error, usually `-errno`. Descriptors are non-blocking.

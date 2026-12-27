@@ -1,4 +1,3 @@
-/* Tiny test helper: CHECK() reports the failing line and keeps going. */
 #ifndef RECO_TEST_H
 #define RECO_TEST_H
 

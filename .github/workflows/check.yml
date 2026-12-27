@@ -1,4 +1,3 @@
-# Runs on GitHub for every push. Has no effect if the project is hosted elsewhere.
 name: check
 on:
   push:

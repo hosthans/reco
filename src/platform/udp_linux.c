@@ -1,4 +1,4 @@
-#include "udp.h"
+#include "platform/udp.h"
 
 #include <errno.h>
 #include <netinet/in.h>
@@ -23,6 +23,4 @@ int udp_open(uint16_t port) {
         return -error;
     }
     return fd;
-
-    return -ENOSYS;
 }

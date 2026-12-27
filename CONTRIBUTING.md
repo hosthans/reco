@@ -10,12 +10,12 @@ core rules by itself before each commit.
 One change per commit. Start with the area, then say what the commit does:
 
 ```text
-app: open the UDP socket
+platform: open the UDP socket
 core: reject packets with a wrong length
 docs: decide the byte order
 ```
 
-Areas: `core`, `app`, `rust`, `tests`, `docs`, `build`.
+Areas: `core`, `platform`, `endpoint`, `relay`, `rust`, `tests`, `docs`, `build`.
 
 ## Branches
 
@@ -24,14 +24,15 @@ the "done when" line in [docs/roadmap.md](docs/roadmap.md) is fulfilled.
 
 ## Rules for the code
 
-- Public functions: [docs/api-rules.md](docs/api-rules.md)
+- No comments in the code. Explanations belong in `docs/`, names must speak for themselves
+- Public functions: [docs/development/api-rules.md](docs/development/api-rules.md)
 - A change to packets starts in [docs/protocol.md](docs/protocol.md), then comes the code
-- Every bug fix comes with a test that failed before
+- Every bug fix comes with a test that failed before, see [docs/development/testing.md](docs/development/testing.md)
 - Never commit keys, real addresses or network captures
 
 ## New version
 
-1. Change the version in `include/reco/reco.h`, `rust/Cargo.toml` and `tests/test_reco.c`.
+1. Change the version in `include/reco/reco.h`, `rust/Cargo.toml` and `tests/unit/test_reco.c`.
    `make check` fails if they differ.
 2. Move the entries in `CHANGELOG.md` from "Unreleased" to the new version.
 3. `git tag v0.1.0`

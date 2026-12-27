@@ -1,4 +1,3 @@
-//! Safe Rust API for the reco protocol. All `unsafe` code lives in this crate.
 use std::{ffi::CStr, fmt};
 
 use reco_sys as sys;
@@ -9,7 +8,7 @@ pub enum Error {
     InvalidArgument,
     BufferTooSmall,
     CryptoInit,
-    /// A status this crate does not know yet
+    Malformed,
     Unknown(i32),
 }
 
@@ -19,6 +18,7 @@ impl Error {
             Error::InvalidArgument => sys::RECO_ERR_INVALID_ARGUMENT,
             Error::BufferTooSmall => sys::RECO_ERR_BUFFER_TOO_SMALL,
             Error::CryptoInit => sys::RECO_ERR_CRYPTO_INIT,
+            Error::Malformed => sys::RECO_ERR_MALFORMED,
             Error::Unknown(status) => status,
         }
     }
@@ -26,7 +26,6 @@ impl Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // SAFETY: reco_status_text accepts every value and returns a static string
         let text = unsafe { CStr::from_ptr(sys::reco_status_text(self.status())) };
         f.write_str(&text.to_string_lossy())
     }
@@ -42,19 +41,16 @@ fn check(status: sys::reco_status) -> Result<()> {
         sys::RECO_ERR_INVALID_ARGUMENT => Err(Error::InvalidArgument),
         sys::RECO_ERR_BUFFER_TOO_SMALL => Err(Error::BufferTooSmall),
         sys::RECO_ERR_CRYPTO_INIT => Err(Error::CryptoInit),
+        sys::RECO_ERR_MALFORMED => Err(Error::Malformed),
         other => Err(Error::Unknown(other)),
     }
 }
 
-/// Call once before anything else. Calling it again is harmless.
 pub fn init() -> Result<()> {
-    // SAFETY: no arguments, may be called any number of times from any thread
     check(unsafe { sys::reco_init() })
 }
 
-/// Version of the linked C library.
 pub fn version() -> &'static str {
-    // SAFETY: returns a static, NUL-terminated ASCII string
     unsafe { CStr::from_ptr(sys::reco_version()) }
         .to_str()
         .expect("version is ASCII")

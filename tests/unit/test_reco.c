@@ -5,7 +5,7 @@
 
 int main(void) {
     CHECK(reco_init() == RECO_OK);
-    CHECK(reco_init() == RECO_OK); /* twice is fine */
+    CHECK(reco_init() == RECO_OK);
 
     CHECK(strcmp(reco_version(), "0.1.0") == 0);
 

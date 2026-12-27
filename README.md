@@ -1,24 +1,41 @@
 # reco
 
-An encrypted tunnel between two computers, so that Remote Desktop (RDP) and everything else
-works as if both stood next to each other. The protocol is a C library that C and Rust programs share.
+**An encrypted UDP tunnel between two computers that never talk to each other directly.**
 
-```text
-RDP client -> reco0 -> reco ==== encrypted UDP ====> reco -> reco0 -> RDP server
+Every packet goes through a relay server. The two endpoints only know the relay, not each other's
+network address, and the relay only sees encrypted packets it cannot read. Applications such as
+Remote Desktop (RDP) use the tunnel without being changed.
+
+```mermaid
+flowchart LR
+    subgraph C["Client"]
+        A1["RDP client"] <--> E1["reco endpoint"]
+    end
+    subgraph H["Host"]
+        E2["reco endpoint"] <--> A2["RDP server"]
+    end
+    E1 <-- "encrypted UDP" --> R["reco relay"]
+    R <-- "encrypted UDP" --> E2
 ```
 
-**Status:** skeleton. The tunnel itself is not written yet, start with step 1 in
-[docs/roadmap.md](docs/roadmap.md).
+> [!WARNING]
+> reco is in early development. There is no relay and no encryption yet, so use it only in the
+> local test lab, never over the internet.
 
-| Document | Contents |
+## Status
+
+| Part | State |
 | --- | --- |
-| [docs/tunnel.md](docs/tunnel.md) | goal, how the tunnel works, security, RDP |
-| [docs/roadmap.md](docs/roadmap.md) | the steps, and when each one is done |
-| [docs/protocol.md](docs/protocol.md) | packets on the wire, to be filled in |
-| [docs/api-rules.md](docs/api-rules.md) | rules for the interface between C and Rust |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | commits, branches, new versions |
+| Build, tests, Rust bindings | working |
+| UDP socket and event loop | working, sends and echoes a test packet |
+| Packet format, relay, TUN device, encryption | designed, not written |
+| Frontend in Rust | planned |
 
-## Setup on Arch
+The [roadmap](docs/roadmap.md) lists the next steps.
+
+## Quick start
+
+On Arch Linux:
 
 ```bash
 sudo pacman -S --needed base-devel clang compiler-rt pkgconf libsodium iproute2 iputils tcpdump python
@@ -26,35 +43,51 @@ sudo pacman -S --needed rustup && rustup default stable   # only if cargo is mis
 make check
 ```
 
-## Layout
-
-| Path | Contents |
-| --- | --- |
-| `include/reco/reco.h` | public API, the contract between C and Rust |
-| `src/core/` | protocol: packets, handshake, sessions. No sockets, no Linux |
-| `src/app/config.c` | command line, finished |
-| `src/app/udp_linux.c` | UDP socket, step 1 |
-| `src/app/tun_linux.c` | virtual network card, step 2 |
-| `src/app/tunnel_linux.c` | loop that connects both, steps 1 and 2 |
-| `tests/` | C tests, and `lab.sh` for two virtual computers |
-| `fuzz/` | fuzzers, from step 3 |
-| `rust/reco-sys/` | raw bindings, generated from `reco.h` |
-| `rust/reco/` | safe Rust API |
-
-## Commands
-
-`make` builds, `make test` runs the C tests, `make check` runs everything. `make help` lists the rest.
-
-`make lab-check` starts `reco` on two virtual computers and tests ping, port 3389 and whether the
-content is readable on the way. It fails until step 2 is done.
+Try the current UDP exchange in two terminals:
 
 ```bash
-# By hand, each side in its own terminal
-sudo tests/lab.sh up
-sudo tests/lab.sh run host   build/debug/reco --address 10.77.0.1/24
-sudo tests/lab.sh run client build/debug/reco --address 10.77.0.2/24 --peer 192.0.2.1:51820 --listen 0
-sudo tests/lab.sh down
-
-# The same library from Rust
-cd rust && cargo run --example hello
+build/debug/reco --address 10.77.0.1/24
+build/debug/reco --address 10.77.0.2/24 --peer 127.0.0.1:51820 --listen 0
 ```
+
+| Command | Purpose |
+| --- | --- |
+| `make` | build the program and the library into `build/debug` |
+| `make test` | run the C tests with AddressSanitizer and UBSan |
+| `make check` | run everything, including Rust |
+| `make release` | optimized build in `build/release` |
+| `make help` | list all targets |
+
+## Repository layout
+
+```text
+include/reco/      public C API, the contract between C and Rust
+src/
+  core/            protocol library: no sockets, no clock, no operating system
+    wire/          bytes and packets on the wire
+  platform/        UDP socket and TUN device, one file per operating system
+  endpoint/        the program that runs on client and host
+rust/
+  reco-sys/        raw bindings, generated from include/reco/reco.h
+  reco/            safe Rust API, the base for the frontend
+tests/
+  unit/            C unit tests
+  lab/             two virtual computers for end-to-end tests
+fuzz/              fuzzers for the packet parser
+docs/              design, guides and development rules
+```
+
+The relay will live in `src/relay/` and use the same `core` and `platform` code.
+
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [Architecture](docs/architecture.md) | roles, the way of a packet, design decisions |
+| [Protocol](docs/protocol.md) | packets on the wire, handshakes, relay behaviour |
+| [Security](docs/security.md) | what is protected, from whom, and what is not |
+| [Roadmap](docs/roadmap.md) | the steps, and when each one is done |
+| [RDP guide](docs/guides/rdp.md) | Remote Desktop through the tunnel |
+| [API rules](docs/development/api-rules.md) | the C API and its rules |
+| [Testing](docs/development/testing.md) | unit tests, test lab, fuzzing |
+| [Contributing](CONTRIBUTING.md) | commits, branches, new versions |

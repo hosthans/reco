@@ -1,3 +1,2 @@
 #!/bin/sh
-# Quick checks before each commit. Switch on with: make hooks
 exec make --no-print-directory format-check test core-check

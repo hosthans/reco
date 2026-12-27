@@ -1,4 +1,4 @@
-#include "config.h"
+#include "endpoint/config.h"
 
 #include <arpa/inet.h>
 #include <getopt.h>
@@ -20,7 +20,6 @@ static bool parse_number(const char *text, unsigned long min, unsigned long max,
     return true;
 }
 
-/* Splits "left<separator>right" and parses the IPv4 address on the left. */
 static bool parse_pair(const char *text, char separator, struct in_addr *address, unsigned long min,
                        unsigned long max, unsigned long *number) {
     char left[INET_ADDRSTRLEN];
@@ -63,7 +62,7 @@ enum config_result config_parse(int argc, char **argv, struct tunnel_config *con
     unsigned long number = 0;
     int option;
 
-    optind = 0; /* start over, so that tests can call this several times */
+    optind = 0;
     while ((option = getopt_long(argc, argv, "", options, NULL)) != -1) {
         bool ok = true;
         switch (option) {
@@ -95,7 +94,7 @@ enum config_result config_parse(int argc, char **argv, struct tunnel_config *con
         case 'h':
             return CONFIG_HELP;
         default:
-            return CONFIG_ERROR; /* getopt_long already printed the reason */
+            return CONFIG_ERROR;
         }
         if (!ok) {
             fprintf(stderr, "reco: invalid value: %s\n", optarg);

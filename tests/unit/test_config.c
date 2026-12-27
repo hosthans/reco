@@ -1,4 +1,4 @@
-#include "../src/app/config.h"
+#include "endpoint/config.h"
 #include "test.h"
 
 #include <arpa/inet.h>
@@ -31,7 +31,7 @@ int main(void) {
     CHECK(PARSE(&c, "--help") == CONFIG_HELP);
 
     fputs("(the following error messages are expected)\n", stderr);
-    CHECK(PARSE(&c, "--listen", "1") == CONFIG_ERROR); /* address missing */
+    CHECK(PARSE(&c, "--listen", "1") == CONFIG_ERROR);
     CHECK(PARSE(&c, "--address", "10.77.0.1") == CONFIG_ERROR);
     CHECK(PARSE(&c, "--address", "10.77.0.1/33") == CONFIG_ERROR);
     CHECK(PARSE(&c, "--address", "10.77.0.300/24") == CONFIG_ERROR);

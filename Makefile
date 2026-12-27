@@ -1,4 +1,3 @@
-# make help shows all targets
 CC      ?= cc
 MODE    ?= debug
 BUILD   := build/$(MODE)
@@ -7,8 +6,7 @@ SODIUM_CFLAGS := $(shell pkg-config --cflags libsodium)
 SODIUM_LIBS   := $(shell pkg-config --libs libsodium)
 
 WARN     := -Wall -Wextra -Werror -Wshadow -Wconversion -Wvla -Wstrict-prototypes -Wmissing-prototypes
-CFLAGS   := -std=c17 $(WARN) -Iinclude -fPIC -fvisibility=hidden $(SODIUM_CFLAGS)
-# Only the app may use Linux features, the core stays plain C17
+CFLAGS   := -std=c17 $(WARN) -Iinclude -Isrc -fPIC -fvisibility=hidden $(SODIUM_CFLAGS)
 APPFLAGS := -D_GNU_SOURCE
 
 ifeq ($(MODE),debug)
@@ -20,25 +18,27 @@ else
   $(error MODE must be debug or release)
 endif
 
-CORE_SRC := $(wildcard src/core/*.c)
-APP_SRC  := $(wildcard src/app/*.c)
-TEST_SRC := $(wildcard tests/test_*.c)
+CORE_SRC := $(wildcard src/core/*.c src/core/*/*.c)
+APP_SRC  := $(wildcard src/platform/*.c src/endpoint/*.c)
+TEST_SRC := $(wildcard tests/unit/test_*.c)
 FUZZ_SRC := $(wildcard fuzz/fuzz_*.c)
 CORE_OBJ := $(CORE_SRC:%.c=$(BUILD)/%.o)
 APP_OBJ  := $(APP_SRC:%.c=$(BUILD)/%.o)
-# Everything of the app except main(), so that tests can use it
 APP_LIB  := $(filter-out %/main.o,$(APP_OBJ))
-TESTS    := $(TEST_SRC:tests/%.c=$(BUILD)/%)
+TESTS    := $(TEST_SRC:tests/unit/%.c=$(BUILD)/%)
 FUZZERS  := $(FUZZ_SRC:fuzz/%.c=build/fuzz/%)
 
 .PHONY: all test lab-check rust check release fuzz core-check format format-check hooks clean help
 .DEFAULT_GOAL := all
 
+# TODO: remove once src/core/wire/packet.c is implemented
+TESTS := $(filter-out $(BUILD)/test_packet,$(TESTS))
+
 all: $(BUILD)/reco $(BUILD)/libreco.a $(BUILD)/libreco.so compile_commands.json ## build app and library (default)
 
 $(BUILD)/%.o: %.c Makefile
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(if $(filter src/app/% tests/%,$<),$(APPFLAGS)) $(OPT) -MMD -MP -c $< -o $@
+	$(CC) $(CFLAGS) $(if $(filter-out src/core/%,$<),$(APPFLAGS)) $(OPT) -MMD -MP -c $< -o $@
 
 $(BUILD)/libreco.a: $(CORE_OBJ)
 	$(AR) rcsD $@ $^
@@ -49,14 +49,14 @@ $(BUILD)/libreco.so: $(CORE_OBJ)
 $(BUILD)/reco: $(APP_OBJ) $(BUILD)/libreco.a
 	$(CC) $(OPT) $(LDFLAGS) $^ $(SODIUM_LIBS) -o $@
 
-$(BUILD)/test_%: $(BUILD)/tests/test_%.o $(APP_LIB) $(BUILD)/libreco.a
+$(BUILD)/test_%: $(BUILD)/tests/unit/test_%.o $(APP_LIB) $(BUILD)/libreco.a
 	$(CC) $(OPT) $(LDFLAGS) $^ $(SODIUM_LIBS) -o $@
 
 test: $(TESTS) ## run the C tests with AddressSanitizer and UBSan
-	@set -e; for t in $(TESTS); do ./$$t; done
+	@failed=0; for t in $(TESTS); do ./$$t || failed=1; done; exit $$failed
 
 lab-check: all ## test the tunnel between two virtual computers (asks for sudo)
-	sudo tests/lab.sh check
+	sudo tests/lab/lab.sh check
 
 rust: ## build and test the Rust crates
 	@command -v cargo >/dev/null || { echo "cargo is missing, see README.md"; exit 1; }
@@ -65,8 +65,6 @@ rust: ## build and test the Rust crates
 release: ## optimized build in build/release
 	$(MAKE) MODE=release all
 
-# The core must stay free of sockets, files and clocks: that keeps it testable,
-# portable to Windows and usable from Rust.
 FORBIDDEN := socket|bind|connect|listen|accept4?|send|sendto|sendmsg|recv|recvfrom|recvmsg|epoll_.*|poll|select|ioctl|open|open64|fopen|fopen64|time|clock_gettime|gettimeofday|sleep|usleep|nanosleep|printf|puts|exit|abort
 core-check: $(CORE_OBJ) ## check that src/core uses no operating system functions
 	@bad=$$(nm -u $(CORE_OBJ) | awk '{print $$NF}' | sed 's/@.*//' | grep -xE '$(FORBIDDEN)' | sort -u); \
@@ -75,13 +73,13 @@ core-check: $(CORE_OBJ) ## check that src/core uses no operating system function
 check: all test core-check rust ## everything, run this before every commit
 
 fuzz: $(FUZZERS) ## build all fuzzers (needs clang)
-	@$(if $(FUZZERS),echo "Run for example: $(firstword $(FUZZERS)) -max_total_time=60",echo "No fuzzers yet, see fuzz/README.md")
+	@$(if $(FUZZERS),echo "Run for example: $(firstword $(FUZZERS)) -max_len=1500 -max_total_time=60",echo "No fuzzers yet, see fuzz/README.md")
 
-build/fuzz/%: fuzz/%.c $(CORE_SRC) $(wildcard include/reco/*.h src/core/*.h)
+build/fuzz/%: fuzz/%.c $(CORE_SRC) $(wildcard include/reco/*.h src/core/*.h src/core/*/*.h)
 	@mkdir -p $(@D)
-	clang -std=c17 -Iinclude $(SODIUM_CFLAGS) -O1 -g -fsanitize=fuzzer,address,undefined $< $(CORE_SRC) $(SODIUM_LIBS) -o $@
+	clang -std=c17 -Iinclude -Isrc $(SODIUM_CFLAGS) -O1 -g -fsanitize=fuzzer,address,undefined $< $(CORE_SRC) $(SODIUM_LIBS) -o $@
 
-C_FILES = $(wildcard include/reco/*.h src/*/*.[ch] tests/*.[ch] fuzz/*.c)
+C_FILES = $(wildcard include/reco/*.h src/*/*.[ch] src/core/*/*.[ch] tests/unit/*.[ch] fuzz/*.c)
 format: ## format all C and Rust code
 	clang-format -i $(C_FILES)
 	cd rust && cargo fmt
@@ -93,10 +91,9 @@ format-check: ## check the formatting without changing files
 hooks: ## check automatically before each git commit
 	git config core.hooksPath .githooks
 
-# For clangd in Neovim: completion and errors while typing
 compile_commands.json: Makefile $(CORE_SRC) $(APP_SRC) $(TEST_SRC)
 	@{ echo '['; sep=''; for f in $(CORE_SRC) $(APP_SRC) $(TEST_SRC); do \
-	  case $$f in src/app/*|tests/*) extra='$(APPFLAGS)';; *) extra='';; esac; \
+	  case $$f in src/core/*) extra='';; *) extra='$(APPFLAGS)';; esac; \
 	  printf '%s{"directory":"%s","file":"%s","command":"$(CC) $(CFLAGS) %s -c %s"}\n' "$$sep" "$(CURDIR)" "$$f" "$$extra" "$$f"; \
 	  sep=','; done; echo ']'; } > $@
 

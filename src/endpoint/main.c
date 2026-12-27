@@ -1,6 +1,6 @@
-#include "config.h"
+#include "endpoint/config.h"
+#include "endpoint/tunnel.h"
 #include "reco/reco.h"
-#include "tunnel.h"
 
 #include <stdio.h>
 #include <string.h>

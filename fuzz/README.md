@@ -1,13 +1,13 @@
 # Fuzzers
 
-Starts to matter in step 3, when `packet.c` reads bytes from the network.
-Every file `fuzz/fuzz_<name>.c` becomes a program: `make fuzz`, then `build/fuzz/fuzz_<name>`.
+A fuzzer calls a function with millions of random inputs and reports crashes and memory errors.
+Every file `fuzz/fuzz_<name>.c` becomes a program.
 
-```c
-#include "reco/reco.h"
+| Fuzzer | Tests |
+| --- | --- |
+| `fuzz_packet.c` | `packet_parse()`, and that writing an accepted header gives the same bytes |
 
-int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
-    /* call your parser with data and size here */
-    return 0;
-}
+```bash
+make fuzz
+build/fuzz/fuzz_packet -max_len=1500 -max_total_time=60
 ```

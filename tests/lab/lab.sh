@@ -1,14 +1,8 @@
 #!/usr/bin/env bash
-# Test lab: two network namespaces that behave like two separate computers.
-#
-#   client                                 host
-#   192.0.2.2  <---- "the internet" ---->  192.0.2.1     real addresses
-#   10.77.0.2  <======= tunnel =========>  10.77.0.1     addresses inside the tunnel
-#   you sit here                           RDP server, port 3389
 set -euo pipefail
 
 usage() {
-    echo "Usage: sudo tests/lab.sh <command>"
+    echo "Usage: sudo tests/lab/lab.sh <command>"
     echo "  up                          create the two computers"
     echo "  run <host|client> <cmd...>  run a program on one of them"
     echo "  check [program]             test the tunnel: ping, RDP port, plaintext"
@@ -16,8 +10,9 @@ usage() {
     exit 1
 }
 [ $# -ge 1 ] || usage
-[ "$(id -u)" -eq 0 ] || { echo "The lab needs root: sudo tests/lab.sh $*"; exit 1; }
+[ "$(id -u)" -eq 0 ] || { echo "The lab needs root: sudo tests/lab/lab.sh $*"; exit 1; }
 
+LAB_DIR=$(cd "$(dirname "$0")" && pwd)
 HOST="ip netns exec reco-host"
 CLIENT="ip netns exec reco-client"
 
@@ -37,6 +32,7 @@ lab_down() {
 }
 
 PIDS=()
+LOGS=""
 check() {
     local reco=${1:-build/debug/reco} tmp failed=0
     [ -x "$reco" ] || { echo "$reco is missing, run make first"; exit 1; }
@@ -44,10 +40,10 @@ check() {
         command -v "$tool" >/dev/null || { echo "$tool is missing"; exit 1; }
     done
     tmp=$(mktemp -d)
-    ip netns list | grep -q '^reco-host' || lab_up
-    # shellcheck disable=SC2064
-    trap 'kill "${PIDS[@]}" 2>/dev/null; wait 2>/dev/null; echo "Logs: '"$tmp"'"' EXIT
-    result() { # exit code, text
+    LOGS=$tmp
+    grep -q '^reco-host' <<<"$(ip netns list)" || lab_up
+    trap 'kill "${PIDS[@]}" 2>/dev/null; wait 2>/dev/null; echo "Logs: $LOGS"' EXIT
+    result() {
         if [ "$1" -eq 0 ]; then echo "  ok    $2"; else echo "  FAIL  $2"; failed=1; fi
     }
 
@@ -59,7 +55,7 @@ check() {
             echo "The tunnel program stopped right away:"
             cat "$tmp/host.log" "$tmp/client.log"
             if grep -q "not implemented" "$tmp/host.log"; then
-                echo "This is expected until step 2 is done, see docs/roadmap.md"
+                echo "This is expected until the TUN step is done, see docs/roadmap.md"
             fi
             exit 1
         fi
@@ -71,43 +67,20 @@ check() {
     $CLIENT ping -c 3 -W 2 10.77.0.1 >"$tmp/ping.log" 2>&1 || r=$?
     result $r "ping through the tunnel"
 
-    # Stands in for RDP: a TCP connection to port 3389 with traffic in both directions
-    cat >"$tmp/echo.py" <<'PY'
-import hashlib, os, socket, sys, threading
-MARK = b"RECO-PLAINTEXT-MARKER"
-SIZE = 20_000_000
-if sys.argv[1] == "server":
-    s = socket.create_server(("10.77.0.1", 3389))
-    c, _ = s.accept()
-    while data := c.recv(65536):
-        c.sendall(data)
-else:
-    c = socket.create_connection(("10.77.0.1", 3389), timeout=10)
-    block = (MARK + os.urandom(43)) * 1024
-    payload = (block * (SIZE // len(block) + 1))[:SIZE]
-    threading.Thread(target=lambda: (c.sendall(payload), c.shutdown(socket.SHUT_WR)), daemon=True).start()
-    got = hashlib.sha256()
-    n = 0
-    while data := c.recv(65536):
-        got.update(data)
-        n += len(data)
-    sys.exit(0 if n == SIZE and got.digest() == hashlib.sha256(payload).digest() else 1)
-PY
     if [ $r -eq 0 ]; then
-        $HOST python3 "$tmp/echo.py" server >"$tmp/server.log" 2>&1 & PIDS+=($!)
+        $HOST python3 "$LAB_DIR/echo.py" server >"$tmp/server.log" 2>&1 & PIDS+=($!)
         sleep 1
         r=0
-        $CLIENT timeout 60 python3 "$tmp/echo.py" client >"$tmp/tcp.log" 2>&1 || r=$?
+        $CLIENT timeout 60 python3 "$LAB_DIR/echo.py" client >"$tmp/tcp.log" 2>&1 || r=$?
         result $r "RDP port 3389: 20 MB there and back without an error"
         sleep 1
         if grep -aq RECO-PLAINTEXT-MARKER "$tmp/wire.pcap"; then
-            echo "  open  not encrypted, content is readable on the wire (step 4)"
+            echo "  open  not encrypted, content is readable on the wire (see the encryption step)"
         else
             echo "  ok    content is not readable on the wire"
         fi
     fi
 
-    # Stop both sides and look for reports of AddressSanitizer and UBSan
     kill -TERM "${PIDS[0]}" "${PIDS[1]}" 2>/dev/null || true
     wait "${PIDS[0]}" "${PIDS[1]}" 2>/dev/null || true
     r=0
