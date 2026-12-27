@@ -31,9 +31,6 @@ FUZZERS  := $(FUZZ_SRC:fuzz/%.c=build/fuzz/%)
 .PHONY: all test lab-check rust check release fuzz core-check format format-check hooks clean help
 .DEFAULT_GOAL := all
 
-# TODO: remove once src/core/wire/packet.c is implemented
-TESTS := $(filter-out $(BUILD)/test_packet,$(TESTS))
-
 all: $(BUILD)/reco $(BUILD)/libreco.a $(BUILD)/libreco.so compile_commands.json ## build app and library (default)
 
 $(BUILD)/%.o: %.c Makefile
