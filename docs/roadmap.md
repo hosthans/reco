@@ -4,7 +4,7 @@ Two rules: no internet before encryption, and each step ends with a test.
 
 | Step | Result | State |
 | --- | --- | --- |
-| 1 | UDP between two computers | in progress |
+| 1 | UDP between two computers | done |
 | 2 | Packet format | done |
 | 3 | Relay | |
 | 4 | TUN device | |
@@ -17,7 +17,7 @@ Two rules: no internet before encryption, and each step ends with a test.
 - [x] `udp_open()` in `src/platform/udp_linux.c`
 - [x] `epoll` loop that receives and answers in `src/endpoint/tunnel_linux.c`
 - [x] Leave the loop on SIGINT and SIGTERM with `signalfd`
-- [ ] Send more than one packet and count the answers
+- [x] Send more than one packet and count the answers
 
 Done when both sides exchange 10,000 packets in the lab and no sanitizer complains.
 
