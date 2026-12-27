@@ -1,5 +1,7 @@
 #include "relay.h"
+#include "core/wire/control.h"
 #include "core/wire/packet.h"
+#include "reco/reco.h"
 #include <netinet/in.h>
 #include <sodium.h>
 #include <stdbool.h>
@@ -94,11 +96,62 @@ struct relay_channel *relay_open_channel(struct relay *relay, struct relay_endpo
     return unused;
 }
 
+static bool write_control(struct relay_output *out, const struct relay_endpoint *to,
+                          const struct control_message *message) {
+    struct packet_header header = {.type = PACKET_CONTROL, .key_id = to->key_id};
+
+    memset(out->data, 0, PACKET_CONTROL_SIZE);
+    if (packet_write_header(&header, out->data, sizeof out->data) != RECO_OK ||
+        control_write(message, out->data + PACKET_HEADER_SIZE, CONTROL_SIZE) != RECO_OK) {
+        return false;
+    }
+    out->to = to->address;
+    out->len = PACKET_CONTROL_SIZE;
+    return true;
+}
+
 size_t relay_handle(struct relay *relay, const uint8_t *data, size_t len,
                     const struct sockaddr_in *from, struct relay_output *out) {
     struct packet_header header;
 
     if (packet_parse(data, len, &header) != RECO_OK) {
+        return 0;
+    }
+
+    // registration
+    if (header.type == PACKET_REGISTER_INIT) {
+        const uint8_t *public_key = data + PACKET_HEADER_SIZE + 32;
+        if (relay_register(relay, public_key, from, header.key_id) == NULL) {
+            // no new registrations possible (full table)
+            return 0;
+        }
+
+        struct packet_header reply = {.type = PACKET_REGISTER_REPLY, .key_id = header.key_id};
+        memset(out->data, 0, PACKET_REPLY_SIZE);
+        if (packet_write_header(&reply, out->data, sizeof(out->data)) != RECO_OK) {
+            return 0;
+        }
+        out->to = *from;
+        out->len = PACKET_REPLY_SIZE;
+        return 1;
+    }
+
+    if (header.type == PACKET_CONTROL) {
+        struct relay_endpoint *sender = relay_find_address(relay, from, header.key_id);
+        if (sender == NULL) {
+            return 0;
+        }
+
+        struct control_message message;
+        if (control_parse(data + PACKET_HEADER_SIZE, CONTROL_SIZE, &message) != RECO_OK) {
+            return 0;
+        }
+
+        if (message.kind == CONTROL_PING) {
+            struct control_message pong = {.kind = CONTROL_PONG};
+            return write_control(out, sender, &pong) ? 1 : 0;
+        }
+
         return 0;
     }
 

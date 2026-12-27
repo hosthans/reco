@@ -1,4 +1,3 @@
-#include "core/wire/packet.h"
 #include "platform/signals.h"
 #include "platform/udp.h"
 #include "reco/reco.h"
@@ -14,15 +13,18 @@
 
 #define RELAY_PORT 51820
 
-static void handle_packet(const uint8_t *data, size_t len) {
-    struct packet_header header;
-    if (packet_parse(data, len, &header) != RECO_OK) {
-        return; // dropped without an answer, see docs/protocol.md
+static void handle_packet(struct relay *relay, int udp, const uint8_t *data, size_t len,
+                          const struct sockaddr_in *from) {
+    struct relay_output out;
+    if (relay_handle(relay, data, len, from, &out) != 1) {
+        return;
     }
-    printf("type %u, %zu bytes, channel %u\n", header.type, len, header.channel);
+    if (sendto(udp, out.data, out.len, 0, (const struct sockaddr *)&out.to, sizeof out.to) < 0) {
+        perror("sendto");
+    }
 }
 
-static void udp_receive(int udp) {
+static void udp_receive(struct relay *relay, int udp) {
     // Larger than PACKET_DATA_MAX_SIZE, so that packet_parse sees and rejects longer packets.
     uint8_t buf[2048];
     for (;;) {
@@ -35,7 +37,7 @@ static void udp_receive(int udp) {
             }
             return;
         }
-        handle_packet(buf, (size_t)n);
+        handle_packet(relay, udp, buf, (size_t)n, &from);
     }
 }
 
@@ -65,6 +67,8 @@ static int relay_run(void) {
         goto cleanup;
     }
 
+    struct relay relay = {0};
+
     for (;;) {
         struct epoll_event ready;
         int count = epoll_wait(ep, &ready, 1, -1);
@@ -80,7 +84,7 @@ static int relay_run(void) {
             break;
         }
         if (ready.data.fd == udp) {
-            udp_receive(udp);
+            udp_receive(&relay, udp);
         }
     }
 

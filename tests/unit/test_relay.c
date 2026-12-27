@@ -42,6 +42,43 @@ static void test_forwarding(void) {
     CHECK(relay_handle(&relay, packet, sizeof packet, &a, &out) == 0);
 }
 
+static void test_register_init(void) {
+    struct relay relay = {0};
+    struct sockaddr_in from = {.sin_family = AF_INET, .sin_port = htons(1000)};
+
+    // without encryption: header, then the public key at offset 32 of the body
+    uint8_t packet[PACKET_INIT_SIZE] = {0};
+    struct packet_header header = {.type = PACKET_REGISTER_INIT, .key_id = 0x1234};
+    CHECK(packet_write_header(&header, packet, sizeof packet) == RECO_OK);
+    uint8_t *key = packet + PACKET_HEADER_SIZE + 32;
+    memset(key, 5, RELAY_KEY_SIZE);
+
+    struct relay_output out = {0};
+    CHECK(relay_handle(&relay, packet, sizeof packet, &from, &out) == 1);
+    CHECK(out.to.sin_port == from.sin_port);
+    CHECK(out.len == PACKET_REPLY_SIZE);
+
+    struct packet_header reply;
+    CHECK(packet_parse(out.data, out.len, &reply) == RECO_OK);
+    CHECK(reply.type == PACKET_REGISTER_REPLY);
+    CHECK(reply.key_id == 0x1234);
+
+    struct relay_endpoint *endpoint = relay_find(&relay, key);
+    CHECK(endpoint != NULL);
+    CHECK(relay_find_address(&relay, &from, 0x1234) == endpoint);
+
+    // wrong size: dropped
+    CHECK(relay_handle(&relay, packet, sizeof packet - 1, &from, &out) == 0);
+
+    // full table: no reply
+    for (int i = 1; i < RELAY_MAX_ENDPOINTS; i++) {
+        memset(key, 5 + i, RELAY_KEY_SIZE);
+        CHECK(relay_handle(&relay, packet, sizeof packet, &from, &out) == 1);
+    }
+    memset(key, 5 + RELAY_MAX_ENDPOINTS, RELAY_KEY_SIZE);
+    CHECK(relay_handle(&relay, packet, sizeof packet, &from, &out) == 0);
+}
+
 int main(void) {
     struct relay relay = {0};
     struct sockaddr_in first = {.sin_family = AF_INET, .sin_port = htons(1000)};
@@ -107,6 +144,7 @@ int main(void) {
     CHECK(relay_open_channel(&relay, endpoint, host) == channel);
 
     test_forwarding();
+    test_register_init();
 
     return TEST_RESULT();
 }
