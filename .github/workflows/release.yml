@@ -1,0 +1,30 @@
+name: release
+on:
+  push:
+    tags:
+      - "v[0-9]*"
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libsodium-dev
+      - run: rustup default 1.94.0
+      - name: tag matches the version
+        run: |
+          version=$(awk '/define RECO_VERSION_(MAJOR|MINOR|PATCH)/{v=v s $3; s="."} END{print v}' include/reco/reco.h)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "tag $GITHUB_REF_NAME, but the version is $version"; exit 1; }
+      - name: test and build
+        run: |
+          static="-Wl,-Bstatic -lsodium -Wl,-Bdynamic -lpthread"
+          make test SODIUM_LIBS="$static"
+          make installer SODIUM_LIBS="$static"
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" build/reco-*.run build/reco-*.run.sha256
+          --title "$GITHUB_REF_NAME" --prerelease
+          --notes "Installer for Linux x86_64. Early version, the cryptography has not been reviewed. See CHANGELOG.md."

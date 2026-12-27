@@ -261,6 +261,31 @@ impl Drop for Process {
     }
 }
 
+#[derive(Default, PartialEq, Eq, Debug)]
+pub struct Stored {
+    pub relay: Option<String>,
+    pub paired: bool,
+}
+
+pub fn stored(state_dir: &std::path::Path) -> Stored {
+    let mut stored = Stored::default();
+    let output = Command::new(bin_dir().join("reco"))
+        .args(["status", "--events", "--state"])
+        .arg(state_dir)
+        .output();
+    let Ok(output) = output else {
+        return stored;
+    };
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        match parse_event(line) {
+            Some(("relay", value)) if value != "-" => stored.relay = Some(value.to_string()),
+            Some(("peer", value)) => stored.paired = value != "none",
+            _ => {}
+        }
+    }
+    stored
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -286,29 +311,4 @@ mod tests {
         assert!(!state.connected() && state.peer.is_none());
         assert_eq!(parse_event("12:00:00.000 INFO  registered"), None);
     }
-}
-
-#[derive(Default, PartialEq, Eq, Debug)]
-pub struct Stored {
-    pub relay: Option<String>,
-    pub paired: bool,
-}
-
-pub fn stored(state_dir: &std::path::Path) -> Stored {
-    let mut stored = Stored::default();
-    let output = Command::new(bin_dir().join("reco"))
-        .args(["status", "--events", "--state"])
-        .arg(state_dir)
-        .output();
-    let Ok(output) = output else {
-        return stored;
-    };
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
-        match parse_event(line) {
-            Some(("relay", value)) if value != "-" => stored.relay = Some(value.to_string()),
-            Some(("peer", value)) => stored.paired = value != "none",
-            _ => {}
-        }
-    }
-    stored
 }

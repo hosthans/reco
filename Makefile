@@ -78,11 +78,10 @@ DIST    := reco-$(VERSION)-linux-$(shell uname -m)
 dist: ## release archive in build/, with window and install script
 	$(MAKE) MODE=release build/release/reco build/release/reco-relay
 	cd rust && cargo build --release -p reco-gui
-	rm -rf build/$(DIST) && mkdir -p build/$(DIST)/bin build/$(DIST)/docs
+	rm -rf build/$(DIST) && mkdir -p build/$(DIST)/bin
 	install -m755 build/release/reco build/release/reco-relay rust/target/release/reco-gui rust/target/release/reco-setup build/$(DIST)/bin
 	cp packaging/install.sh packaging/reco-relay.service packaging/reco.desktop packaging/reco-share packaging/reco-share.service packaging/reco.svg build/$(DIST)
 	cp README.md CHANGELOG.md build/$(DIST)
-	cp docs/security.md docs/guides/rdp.md build/$(DIST)/docs
 	tar -C build --owner=0 --group=0 -czf build/$(DIST).tar.gz $(DIST)
 	cd build && sha256sum $(DIST).tar.gz > $(DIST).tar.gz.sha256
 	@echo "build/$(DIST).tar.gz"
