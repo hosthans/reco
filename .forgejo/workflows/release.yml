@@ -1,0 +1,35 @@
+name: release
+on:
+  push:
+    tags:
+      - "v[0-9]*"
+jobs:
+  release:
+    runs-on: codeberg-medium
+    container:
+      image: ghcr.io/catthehacker/ubuntu:act-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential pkg-config libsodium-dev curl
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.94.0
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: tag matches the version
+        run: |
+          version=$(awk '/define RECO_VERSION_(MAJOR|MINOR|PATCH)/{v=v s $3; s="."} END{print v}' include/reco/reco.h)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "tag $GITHUB_REF_NAME, but the version is $version"; exit 1; }
+      - name: test and build
+        run: |
+          static="-Wl,-Bstatic -lsodium -Wl,-Bdynamic -lpthread"
+          make test SODIUM_LIBS="$static"
+          make installer SODIUM_LIBS="$static"
+          mkdir -p build/publish
+          cp build/reco-*.run build/reco-*.run.sha256 build/publish/
+      - uses: https://code.forgejo.org/actions/forgejo-release@v2.13.4
+        with:
+          direction: upload
+          release-dir: build/publish
+          release-notes: "Installer for Linux x86_64. Early version, the cryptography has not been reviewed. See CHANGELOG.md."
+          prerelease: true

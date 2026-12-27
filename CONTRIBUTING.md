@@ -35,4 +35,5 @@ the "done when" line in [docs/roadmap.md](docs/roadmap.md) is fulfilled.
 1. Change the version in `include/reco/reco.h`, `rust/Cargo.toml` and `tests/unit/test_reco.c`.
    `make check` fails if they differ.
 2. Move the entries in `CHANGELOG.md` from "Unreleased" to the new version.
-3. `git tag v0.1.0`
+3. Commit, then `git tag v0.1.0 && git push origin main v0.1.0`. Codeberg builds the installer and publishes the
+   release (`.forgejo/workflows/release.yml`).
