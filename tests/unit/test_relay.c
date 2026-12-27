@@ -1,8 +1,46 @@
+#include "core/wire/packet.h"
 #include "reco/reco.h"
 #include "relay/relay.h"
 #include "test.h"
 
 #include <string.h>
+
+static void test_forwarding(void) {
+    struct relay relay = {0};
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(1000)};
+    struct sockaddr_in b = {.sin_family = AF_INET, .sin_port = htons(2000)};
+    struct sockaddr_in stranger = {.sin_family = AF_INET, .sin_port = htons(3000)};
+    uint8_t client_key[RELAY_KEY_SIZE] = {1};
+    uint8_t host_key[RELAY_KEY_SIZE] = {2};
+
+    struct relay_endpoint *client = relay_register(&relay, client_key, &a, 1);
+    struct relay_endpoint *host = relay_register(&relay, host_key, &b, 2);
+    struct relay_channel *channel = relay_open_channel(&relay, client, host);
+    CHECK(channel != NULL);
+    if (channel == NULL) {
+        return;
+    }
+
+    uint8_t packet[PACKET_DATA_MIN_SIZE] = {0};
+    struct packet_header header = {.type = PACKET_DATA, .channel = channel->id};
+    CHECK(packet_write_header(&header, packet, sizeof packet) == RECO_OK);
+
+    struct relay_output out = {0};
+    CHECK(relay_handle(&relay, packet, sizeof packet, &a, &out) == 1); // client to host
+    CHECK(out.to.sin_port == b.sin_port);
+    CHECK(out.len == sizeof packet);
+    CHECK(memcmp(out.data, packet, sizeof packet) == 0);
+
+    CHECK(relay_handle(&relay, packet, sizeof packet, &b, &out) == 1); // host to client
+    CHECK(out.to.sin_port == a.sin_port);
+
+    CHECK(relay_handle(&relay, packet, sizeof packet, &stranger, &out) == 0);
+    CHECK(relay_handle(&relay, packet, sizeof packet - 1, &a, &out) == 0); // too short
+
+    header.channel = channel->id == UINT32_MAX ? 1 : channel->id + 1; // unknown channel
+    CHECK(packet_write_header(&header, packet, sizeof packet) == RECO_OK);
+    CHECK(relay_handle(&relay, packet, sizeof packet, &a, &out) == 0);
+}
 
 int main(void) {
     struct relay relay = {0};
@@ -67,6 +105,8 @@ int main(void) {
     // full table: new pair is rejected, existing pair is still found
     CHECK(relay_open_channel(&relay, &relay.endpoints[2], &relay.endpoints[3]) == NULL);
     CHECK(relay_open_channel(&relay, endpoint, host) == channel);
+
+    test_forwarding();
 
     return TEST_RESULT();
 }

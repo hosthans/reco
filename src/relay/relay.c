@@ -1,10 +1,18 @@
 #include "relay.h"
+#include "core/wire/packet.h"
 #include <netinet/in.h>
 #include <sodium.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+
+static bool same_address(const struct sockaddr_in *a, const struct sockaddr_in *b) {
+    if (a->sin_addr.s_addr == b->sin_addr.s_addr && a->sin_port == b->sin_port) {
+        return true;
+    }
+    return false;
+}
 
 struct relay_endpoint *relay_find(struct relay *relay, const uint8_t *public_key) {
     for (size_t i = 0; i < RELAY_MAX_ENDPOINTS; i++) {
@@ -42,8 +50,7 @@ struct relay_endpoint *relay_find_address(struct relay *relay, const struct sock
     for (size_t i = 0; i < RELAY_MAX_ENDPOINTS; i++) {
         struct relay_endpoint *endpoint = &relay->endpoints[i];
         if (endpoint->used && endpoint->key_id == key_id &&
-            endpoint->address.sin_addr.s_addr == address->sin_addr.s_addr &&
-            endpoint->address.sin_port == address->sin_port)
+            same_address(address, &endpoint->address))
             return endpoint;
     }
     return NULL;
@@ -85,4 +92,37 @@ struct relay_channel *relay_open_channel(struct relay *relay, struct relay_endpo
     unused->client = client;
     unused->host = host;
     return unused;
+}
+
+size_t relay_handle(struct relay *relay, const uint8_t *data, size_t len,
+                    const struct sockaddr_in *from, struct relay_output *out) {
+    struct packet_header header;
+
+    if (packet_parse(data, len, &header) != RECO_OK) {
+        return 0;
+    }
+
+    if (header.type != PACKET_TUNNEL_INIT && header.type != PACKET_TUNNEL_REPLY &&
+        header.type != PACKET_DATA) {
+        return 0;
+    }
+
+    struct relay_channel *channel = relay_find_channel(relay, header.channel);
+    if (channel == NULL) {
+        return 0;
+    }
+
+    struct relay_endpoint *target = NULL;
+    if (same_address(from, &channel->client->address)) {
+        target = channel->host;
+    } else if (same_address(from, &channel->host->address)) {
+        target = channel->client;
+    } else {
+        return 0;
+    }
+
+    out->to = target->address;
+    out->len = len;
+    memcpy(out->data, data, len);
+    return 1;
 }

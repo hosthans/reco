@@ -1,6 +1,7 @@
 #ifndef RECO_RELAY_RELAY_H
 #define RECO_RELAY_RELAY_H
 
+#include "core/wire/packet.h"
 #include <netinet/in.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -23,6 +24,12 @@ struct relay_channel {
     struct relay_endpoint *host;
 };
 
+struct relay_output {
+    struct sockaddr_in to;
+    size_t len;
+    uint8_t data[PACKET_DATA_MAX_SIZE];
+};
+
 struct relay {
     struct relay_endpoint endpoints[RELAY_MAX_ENDPOINTS];
     struct relay_channel channels[RELAY_MAX_CHANNELS];
@@ -40,4 +47,8 @@ struct relay_channel *relay_find_channel(struct relay *relay, uint32_t id);
 
 struct relay_channel *relay_open_channel(struct relay *relay, struct relay_endpoint *client,
                                          struct relay_endpoint *host);
+
+size_t relay_handle(struct relay *relay, const uint8_t *data, size_t len,
+                    const struct sockaddr_in *from, struct relay_output *out);
+
 #endif
