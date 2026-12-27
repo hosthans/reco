@@ -19,72 +19,118 @@ flowchart LR
 ```
 
 > [!WARNING]
-> reco is in early development and does not forward applications yet: it sends test packets. The code has not
-> been reviewed. Use it only locally or in the test lab.
+> Version 0.1.0 is the first release. It passes its tests on one Linux computer, has not run between real
+> computers over the internet yet, and nobody has reviewed its cryptography.
 
 ## Status
 
 | Part | State |
 | --- | --- |
-| Build, tests, Rust bindings | working |
-| UDP socket and event loop | working |
-| Packet format | working |
-| Relay | working: register, ping, open and close a channel, forward packets |
-| End-to-end encryption and encryption to the relay | working with test traffic |
-| Pairing with a code, code per connection | working |
-| TUN device | designed, not written |
-| Frontend in Rust | planned |
+| Relay on a server | working, with a systemd service |
+| End-to-end encryption and encryption to the relay | working |
+| Pairing with a link, confirmation on the host, code per connection | working |
+| Tunnel for applications (TUN device) | working on Linux |
+| Window for host and client | working on Linux |
+| Windows | planned |
 
 The [roadmap](docs/roadmap.md) lists the next steps.
 
-## Quick start
+## Install
 
-On Arch Linux:
-
-```bash
-sudo pacman -S --needed base-devel clang compiler-rt pkgconf libsodium iproute2 iputils tcpdump python
-sudo pacman -S --needed rustup && rustup default stable   # only if cargo is missing
-make check
-```
-
-Try the current state on one computer. You copy no keys, only codes. Build, then start the relay in one
-terminal:
+**With the installer** (one file). `make portable` builds it in `build/portable/` for Ubuntu 22.04,
+Debian 12 and newer, and Arch:
 
 ```bash
-make
-build/debug/reco-relay --state /tmp/reco/relay
+sh reco-0.1.0-linux-x86_64.run
 ```
 
-Once: let the relay invite a host, join it and pair the client.
+On a computer with a screen a window guides you, on the server it asks in the terminal. It installs missing
+packages, sets everything up and can remove reco again. `make portable` downloads an Ubuntu base system
+once into `~/.cache/reco-build` and needs no root, but `/etc/subuid`. `make installer` builds for systems
+like your own only.
+
+**By hand:**
+
+Requirements: Linux, libsodium, `setcap` (package `libcap`). To build: a C compiler, `make`, `pkg-config`,
+and for the window Rust 1.94 or newer. Binaries only run on systems with a C library at least as new as that
+of the build computer, so build on the oldest one or on the server itself.
+
+**Server** (no window, no Rust):
 
 ```bash
-build/debug/reco-relay invite --state /tmp/reco/relay           # shows an invite code
-build/debug/reco join 127.0.0.1:51820 CODE --state /tmp/reco/host
-build/debug/reco host --state /tmp/reco/host                    # keeps running, shows a pair code
-build/debug/reco connect 127.0.0.1:51820 PAIR_CODE --state /tmp/reco/client   # in a third terminal
+make release
+sudo packaging/install.sh relay relay.example.org    # starts the service; open UDP port 51820
+sudo reco-relay invite office                        # a new host called "office"
 ```
 
-The client sends 10,000 encrypted test packets through the relay and ends.
+### Manage the server
 
-Every later connection: the host keeps running, you start the client again.
-
-```bash
-build/debug/reco connect --state /tmp/reco/client
-```
-
-The host then shows `code for this connection: 123 456`. Type these 6 digits into the terminal of the client
-and press Enter. `reco unpair` removes the pairing.
-
-Between real computers, leave out `--state`: each one stores its keys in `~/.config/reco`. `RECO_LOG=debug`
-shows every packet.
-
-| Command | Purpose |
+| Command | Does |
 | --- | --- |
-| `make` | build the program and the library into `build/debug` |
-| `make test` | run the C tests with AddressSanitizer and UBSan |
-| `make check` | run everything, including Rust |
-| `make release` | optimized build in `build/release` |
-| `make help` | list all targets |
+| `sudo reco-relay invite [name]` | invite for one new host, valid for 10 minutes |
+| `sudo reco-relay list` | hosts and their clients, online or not |
+| `sudo reco-relay status` | open connections, duration and amount of data |
+| `sudo reco-relay rename <name\|id> <new>` | name a host or client |
+| `sudo reco-relay remove <name\|id>` | remove it at once; a host takes its clients with it |
+| `sudo reco-relay address [name]` | public name of the server that invites point to |
+
+`id` is the number in the list, four digits of it are enough. Changes apply to the running relay without a
+restart. A removed host needs a new invite. A removed client stays stored on its host until you choose
+**New link for another client** there, or run `reco unpair`.
+
+**Host and client:**
+
+```bash
+make release && (cd rust && cargo build --release -p reco-gui)
+sudo packaging/install.sh endpoint
+sudo usermod -aG reco "$USER"      # then log in again
+reco-gui
+```
+
+`make dist` puts the programs and the install script into one archive with its checksum. From an
+unpacked archive run `sudo ./install.sh relay` or `sudo ./install.sh endpoint`.
+
+## Use
+
+1. Host, once: paste the invite `reco-join://...` of the server, **Set up this host**.
+2. Host: **Open connection** and send the link `reco://...` to the client.
+3. Client: paste the link, **Join**. Host: compare the number, **Allow**.
+4. Later: host **Open connection**, client **Connect**, and type the code the host shows.
+
+The host is then `10.77.0.1` and the client `10.77.0.2`, see the [RDP guide](docs/guides/rdp.md).
+
+Without the window:
+
+```bash
+reco join SERVER:51820 CODE       # host, once
+reco host                         # shows a pair code, asks "allow it? [y/N]"
+reco connect SERVER:51820 CODE    # client, first time
+reco connect                      # client, later
+reco status                       # or: reco unpair
+```
+
+### Reach the network behind the host
+
+For Remote Desktop to another computer there, or its file shares:
+
+1. Host: once `sudo systemctl enable --now reco-share` (needs `nftables`), then add the devices under
+   **Devices the client may reach**, or use `reco host --route 192.168.1.50`.
+2. Client: the link brings the list along. Without the window: `reco connect --route 192.168.1.50`.
+3. Use the normal addresses: Remote Desktop to `192.168.1.50`, shares as `\\192.168.1.50\name`.
+
+Only the listed devices are reachable behind the host. Names and network discovery do not cross the tunnel.
+If the network of the client uses the same addresses, list single devices, not the whole network.
+
+## Develop
+
+```bash
+make check       # tests
+make lab-check   # real tunnel between three virtual computers, no root
+make gui         # window with the programs from build/debug
+```
+
+The debug build may not create a network device. Switch on **Test mode** in the window, or use `--test`:
+then both sides connect and stay connected, but no program can use the connection.
 
 ## Repository layout
 
@@ -99,11 +145,13 @@ src/
   relay/           the program that runs on the relay server
 rust/
   reco-sys/        raw bindings, generated from include/reco/reco.h
-  reco/            safe Rust API, the base for the frontend
+  reco/            safe Rust API
+  reco-gui/        window for host and client, starts the C programs
+packaging/         install script, systemd service, desktop entry
 tests/
   unit/            C unit tests
-  lab/             two virtual computers for end-to-end tests
-fuzz/              fuzzers for the packet parser
+  lab/             three virtual computers for end-to-end tests
+fuzz/              fuzzers for everything that reads packets
 docs/              design, guides and development rules
 ```
 

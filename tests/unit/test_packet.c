@@ -70,14 +70,16 @@ static void test_wrong_size(void) {
 
 static void test_wrong_fields(void) {
     CHECK(parse(0, 0, 1, 0, 64) == RECO_ERR_MALFORMED);
-    CHECK(parse(13, 0, 1, 0, 64) == RECO_ERR_MALFORMED);
+    CHECK(parse(14, 0, 1, 0, 64) == RECO_ERR_MALFORMED);
     for (uint8_t type = PACKET_JOIN_START; type <= PACKET_PAIR_CONFIRM; type++) {
         size_t size = type == PACKET_JOIN_CONFIRM || type == PACKET_PAIR_CONFIRM
                           ? PACKET_CONFIRM_SIZE
                           : PACKET_EXCHANGE_SIZE;
         CHECK(parse(type, 0, 1, 0, size) == RECO_OK);
         CHECK(parse(type, 0, 0, 0, size) == RECO_ERR_MALFORMED);
-        CHECK(parse(type, 0, 1, 1, size) == RECO_ERR_MALFORMED);
+        reco_status with_counter =
+            type == PACKET_JOIN_START || type == PACKET_PAIR_START ? RECO_OK : RECO_ERR_MALFORMED;
+        CHECK(parse(type, 0, 1, 1, size) == with_counter);
         CHECK(parse(type, 0, 1, 0, size - 1) == RECO_ERR_MALFORMED);
         CHECK(parse(type, 0, 1, 0, size + 1) == RECO_ERR_MALFORMED);
     }
@@ -90,7 +92,10 @@ static void test_wrong_fields(void) {
     CHECK(parse(PACKET_TUNNEL_REPLY, 0, 0, 0, 64) == RECO_ERR_MALFORMED);
     CHECK(parse(PACKET_DATA, 0, 0, 0, 64) == RECO_ERR_MALFORMED);
 
-    CHECK(parse(PACKET_REGISTER_INIT, 0, 0, 1, 120) == RECO_ERR_MALFORMED);
+    CHECK(parse(PACKET_REGISTER_INIT, 0, 0, 1, 120) == RECO_OK);
+    CHECK(parse(PACKET_COOKIE, 0, 0, 1, 16) == RECO_OK);
+    CHECK(parse(PACKET_COOKIE, 0, 0, 0, 16) == RECO_ERR_MALFORMED);
+    CHECK(parse(PACKET_COOKIE, 0, 0, 1, 17) == RECO_ERR_MALFORMED);
     CHECK(parse(PACKET_REGISTER_REPLY, 0, 0, 1, 64) == RECO_ERR_MALFORMED);
     CHECK(parse(PACKET_TUNNEL_INIT, 0, 1, 1, 120) == RECO_ERR_MALFORMED);
     CHECK(parse(PACKET_TUNNEL_REPLY, 0, 1, 1, 64) == RECO_ERR_MALFORMED);

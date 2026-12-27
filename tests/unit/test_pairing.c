@@ -114,6 +114,79 @@ static void test_wrong_pair_code_gives_a_new_one(void) {
     CHECK(sodium_is_zero(world.host.peer, NOISE_KEY_SIZE));
 }
 
+static void test_an_open_code_is_not_replaced(void) {
+    struct world world;
+    offering_host(&world);
+    struct code first = pair_code(&world);
+    struct control_message slot = {.kind = CONTROL_SLOT, .channel = first.ticket + 1};
+    struct relay_output out;
+    struct relay_endpoint *host = relay_find(&world.relay, world.host.identity.public_key);
+    uint8_t plain[CONTROL_SIZE];
+    struct endpoint_output answer;
+    CHECK(control_write(&slot, plain, sizeof plain) == RECO_OK);
+    CHECK(session_seal(&host->current, plain, sizeof plain, out.data, sizeof out.data, &out.len) ==
+          RECO_OK);
+    CHECK(endpoint_handle(&world.host, out.data, out.len, &world.relay_address, world.now,
+                          &answer) == 0);
+    CHECK(world.host.pairing.code.ticket == first.ticket);
+    CHECK(strcmp(world.host.pairing.code.secret, first.secret) == 0);
+}
+
+static void keep_the_relay_busy(struct world *world, struct relay_output *packet) {
+    (void)packet;
+    world->relay.free_inits = RELAY_FREE_INITS;
+}
+
+static void test_pairing_while_the_relay_is_busy(void) {
+    struct world world;
+    offering_host(&world);
+    struct code code = pair_code(&world);
+    world.tamper = keep_the_relay_busy;
+    world.relay.free_inits = RELAY_FREE_INITS;
+    world.relay.rate_window = world.now;
+    connect_new_client(&world, &code);
+    run(&world, 30000);
+    CHECK(world.seen[PACKET_COOKIE] > 0);
+    CHECK(world.client.state == ENDPOINT_CONNECTED && !world.client.failed);
+}
+
+static void test_a_person_allows_the_client(void) {
+    const uint64_t waits[] = {8000, 8000, ENDPOINT_APPROVAL_MS - 8000};
+    for (int i = 0; i < 3; i++) {
+        int yes = i != 0;
+        struct world world;
+        offering_host(&world);
+        world.host.pairing.ask = true;
+        struct code code = pair_code(&world);
+        connect_new_client(&world, &code);
+        run(&world, waits[i]);
+        CHECK(world.host.pairing.approval_pending);
+        CHECK(sodium_is_zero(world.host.peer, NOISE_KEY_SIZE));
+        CHECK(!world.client.current.active);
+
+        struct endpoint_output out;
+        if (endpoint_approve(&world.host, yes != 0, world.now, &out) == 1) {
+            to_relay(&world, &world.host, &out);
+            drain(&world);
+        }
+        run(&world, 30000);
+        CHECK(!world.host.pairing.approval_pending);
+        CHECK(sodium_is_zero(world.host.peer, NOISE_KEY_SIZE) == (yes == 0));
+        CHECK(world.client.connected == (yes != 0));
+    }
+}
+
+static void test_no_answer_means_no(void) {
+    struct world world;
+    offering_host(&world);
+    world.host.pairing.ask = true;
+    struct code code = pair_code(&world);
+    connect_new_client(&world, &code);
+    run(&world, ENDPOINT_APPROVAL_MS + 10000);
+    CHECK(!world.host.pairing.approval_pending);
+    CHECK(sodium_is_zero(world.host.peer, NOISE_KEY_SIZE));
+}
+
 static void test_only_a_host_offers_and_allows(void) {
     struct world world;
     offering_host(&world);
@@ -168,6 +241,10 @@ int main(void) {
     test_join_with_wrong_code();
     test_pair_and_connect_without_a_second_code();
     test_wrong_pair_code_gives_a_new_one();
+    test_an_open_code_is_not_replaced();
+    test_pairing_while_the_relay_is_busy();
+    test_a_person_allows_the_client();
+    test_no_answer_means_no();
     test_only_a_host_offers_and_allows();
     test_unpair();
     test_pair_code_expires();

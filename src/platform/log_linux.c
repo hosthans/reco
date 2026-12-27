@@ -13,6 +13,19 @@ static bool debug_enabled(void) {
     return level != NULL && strcmp(level, "debug") == 0;
 }
 
+static bool events_enabled;
+
+void log_enable_events(void) {
+    events_enabled = true;
+}
+
+void log_event(const char *name, const char *value) {
+    if (events_enabled) {
+        printf("@event %s %s\n", name, value);
+        fflush(stdout);
+    }
+}
+
 const char *log_address(const struct sockaddr_in *address, char *out) {
     char ip[INET_ADDRSTRLEN] = "?";
     inet_ntop(AF_INET, &address->sin_addr, ip, sizeof ip);

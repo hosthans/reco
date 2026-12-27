@@ -1,6 +1,7 @@
 #include "relay/store.h"
 
 #include "platform/state.h"
+#include "relay/internal.h"
 
 #include <errno.h>
 #include <sodium.h>
@@ -11,8 +12,10 @@
 
 #define LINE_SIZE 256
 #define HEX_SIZE (2 * RELAY_KEY_SIZE)
-#define LIST_SIZE ((RELAY_MAX_MEMBERS + 2 * RELAY_MAX_PAIRS) * (HEX_SIZE + 8) + 1)
-#define INVITE_SIZE 64
+#define LIST_SIZE                                                                                  \
+    (RELAY_MAX_MEMBERS * (HEX_SIZE + RELAY_NAME_SIZE + 8) + 2 * RELAY_MAX_PAIRS * (HEX_SIZE + 8) + \
+     1)
+#define INVITE_SIZE 128
 
 static bool parse_key(const char *text, uint8_t *key) {
     size_t len = 0;
@@ -34,6 +37,14 @@ static bool load_line(struct relay *relay, char *line) {
     if (host || strcmp(word, "client") == 0) {
         ok = parse_key(strtok_r(NULL, " \t\n", &rest), first) &&
              relay_add_member(relay, first, host);
+        const char *name = strtok_r(NULL, " \t\n", &rest);
+        if (ok && name != NULL) {
+            struct relay_member *member = relay_find_member(relay, first);
+            ok = member != NULL && relay_valid_name(name);
+            if (ok) {
+                snprintf(member->name, sizeof member->name, "%s", name);
+            }
+        }
     } else if (strcmp(word, "pair") == 0) {
         ok = parse_key(strtok_r(NULL, " \t\n", &rest), first) &&
              parse_key(strtok_r(NULL, " \t\n", &rest), second) &&
@@ -81,8 +92,11 @@ int store_save(const struct relay *relay, const char *path) {
         const struct relay_member *member = &relay->members[i];
         if (member->used) {
             append_key(text, &len, member->host ? "host " : "client ", member->public_key);
-            text[len++] = '\n';
-            text[len] = '\0';
+            int written = snprintf(text + len, LIST_SIZE - len, "%s%s\n",
+                                   member->name[0] != '\0' ? " " : "", member->name);
+            if (written > 0) {
+                len += (size_t)written;
+            }
         }
     }
     for (size_t i = 0; i < RELAY_MAX_PAIRS; i++) {
@@ -97,20 +111,22 @@ int store_save(const struct relay *relay, const char *path) {
     return state_write(path, text);
 }
 
-int store_write_invite(const char *path, const struct code *code, uint64_t until_wall_ms) {
+int store_write_invite(const char *path, const struct code *code, uint64_t until_wall_ms,
+                       const char *name) {
     char text[CODE_TEXT_SIZE];
     char content[INVITE_SIZE];
     if (!code_format(code, text)) {
         return -EINVAL;
     }
-    snprintf(content, sizeof content, "%s %llu\n", text, (unsigned long long)until_wall_ms);
+    snprintf(content, sizeof content, "%s %llu %s\n", text, (unsigned long long)until_wall_ms,
+             name);
     int result = state_write(path, content);
     sodium_memzero(content, sizeof content);
     sodium_memzero(text, sizeof text);
     return result;
 }
 
-int store_read_invite(const char *path, struct code *code, uint64_t *until_wall_ms) {
+int store_read_invite(const char *path, struct code *code, uint64_t *until_wall_ms, char *name) {
     char content[INVITE_SIZE];
     int result = state_read(path, content, sizeof content);
     if (result != 0) {
@@ -122,7 +138,13 @@ int store_read_invite(const char *path, struct code *code, uint64_t *until_wall_
         *space = '\0';
         char *end = NULL;
         unsigned long long until = strtoull(space + 1, &end, 10);
-        if (end != space + 1 && *end == '\n' && code_parse(content, code)) {
+        if (end != space + 1 && (*end == ' ' || *end == '\n') && code_parse(content, code)) {
+            const char *given = *end == ' ' ? end + 1 : end;
+            size_t len = strcspn(given, "\n");
+            snprintf(name, RELAY_NAME_SIZE, "%.*s", (int)(len < RELAY_NAME_SIZE ? len : 0), given);
+            if (name[0] != '\0' && !relay_valid_name(name)) {
+                name[0] = '\0';
+            }
             *until_wall_ms = until;
             result = 0;
         }

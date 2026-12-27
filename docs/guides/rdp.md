@@ -1,8 +1,8 @@
 # Remote Desktop through the tunnel
 
 > [!NOTE]
-> This works in the lab after step 7, and between real computers after step 8 of the
-> [roadmap](../roadmap.md). It is not possible yet.
+> Port 3389 works through the tunnel in the test lab. A real RDP session between two computers over the
+> internet has not been tried yet, see step 8 of the [roadmap](../roadmap.md).
 
 ## Host
 

@@ -1,0 +1,12 @@
+[package]
+name = "reco-gui"
+description = "Small window to run and test relay, host and client"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version = "1.94"
+default-run = "reco-gui"
+
+[dependencies]
+eframe = "0.34"
+libc = "0.2.192"

@@ -1,0 +1,41 @@
+#!/bin/sh
+# Lets the reco client reach devices in the network of this host. Which devices, is set in reco.
+set -eu
+
+usage() {
+    echo "Usage: sudo reco-share on|off|status"
+    exit 1
+}
+[ $# -eq 1 ] || usage
+CLIENT=${RECO_CLIENT:-10.77.0.2}
+
+case $1 in
+on)
+    sysctl -qw net.ipv4.ip_forward=1
+    # NAT: the devices see this computer and need no route back to the client
+    nft -f - <<EOF
+table ip reco_share
+delete table ip reco_share
+table ip reco_share {
+    chain nat {
+        type nat hook postrouting priority srcnat;
+        ip saddr $CLIENT oifname != "reco0" masquerade
+    }
+    chain mss {
+        type filter hook forward priority mangle;
+        iifname "reco0" tcp flags syn tcp option maxseg size set rt mtu
+        oifname "reco0" tcp flags syn tcp option maxseg size set rt mtu
+    }
+}
+EOF
+    echo "sharing is on"
+    ;;
+off)
+    nft delete table ip reco_share 2>/dev/null || true
+    echo "sharing is off (IP forwarding is left as it is)"
+    ;;
+status)
+    if nft list table ip reco_share >/dev/null 2>&1; then echo "on"; else echo "off"; fi
+    ;;
+*) usage ;;
+esac

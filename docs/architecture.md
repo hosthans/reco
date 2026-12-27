@@ -129,8 +129,8 @@ Each descriptor is read until `EAGAIN`, because one event can stand for many pac
 
 ### TUN device on Linux
 
-`tun_open()` in `src/platform/tun_linux.c` is a placeholder that returns `-ENOSYS`. It needs
-`CAP_NET_ADMIN` and these calls:
+`tun_open()` in `src/platform/tun_linux.c` needs `CAP_NET_ADMIN`, which the install script gives to the program.
+`tun_drop_privileges()` removes it right after the device exists. The calls:
 
 1. `open("/dev/net/tun", O_RDWR | O_NONBLOCK | O_CLOEXEC)`
 2. `ioctl(TUNSETIFF)` with `IFF_TUN | IFF_NO_PI` and the device name

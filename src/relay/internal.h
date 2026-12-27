@@ -11,7 +11,13 @@ bool relay_write_control(struct relay_output *out, struct relay_endpoint *to,
 
 bool relay_same_address(const struct sockaddr_in *first, const struct sockaddr_in *second);
 
+void relay_new_window(struct relay *relay, uint64_t now);
+
 bool relay_within_limit(struct relay *relay, const struct sockaddr_in *from, uint64_t now);
+
+bool relay_admit(struct relay *relay, const struct packet_header *header,
+                 const struct sockaddr_in *from, uint64_t now, struct relay_output *out,
+                 size_t *replies);
 
 size_t relay_handle_join(struct relay *relay, const struct packet_header *header,
                          const uint8_t *data, const struct sockaddr_in *from, uint64_t now,

@@ -9,6 +9,7 @@
 #include <netinet/in.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #define RELAY_KEY_SIZE 32
 #define RELAY_MAX_ENDPOINTS 16
@@ -18,18 +19,25 @@
 #define RELAY_KEY_LIFETIME_MS 180000
 #define RELAY_MAX_MEMBERS 16
 #define RELAY_MAX_PAIRS 32
+#define RELAY_MAX_PAIRS_PER_HOST 4
 #define RELAY_MAX_SOURCES 64
 #define RELAY_INITS_PER_SOURCE 10
 #define RELAY_INITS_TOTAL 1000
+#define RELAY_FREE_INITS 20
+#define RELAY_COOKIE_MS 120000
+#define RELAY_COOKIE_SECRET_SIZE 32
 #define RELAY_MAX_OFFERS 4
 #define RELAY_OFFER_MS 300000
 #define RELAY_INVITE_MS 600000
+#define RELAY_NAME_SIZE 33
+#define RELAY_ADMIN_MAX_OUTPUTS (2 * RELAY_MAX_CHANNELS)
 
 struct relay_member {
     bool used;
     bool host;
     uint8_t public_key[RELAY_KEY_SIZE];
     uint64_t timestamp_seen;
+    char name[RELAY_NAME_SIZE];
 };
 
 struct relay_pair {
@@ -53,6 +61,7 @@ struct relay_join {
     struct code code;
     uint64_t until;
     struct exchange exchange;
+    char name[RELAY_NAME_SIZE];
 };
 
 struct relay_offer {
@@ -75,6 +84,8 @@ struct relay_channel {
     uint32_t id;
     struct relay_endpoint *client;
     struct relay_endpoint *host;
+    uint64_t opened_at;
+    uint64_t bytes;
 };
 
 struct relay_output {
@@ -92,6 +103,9 @@ struct relay {
     struct relay_source sources[RELAY_MAX_SOURCES];
     uint64_t rate_window;
     unsigned inits_total;
+    unsigned free_inits;
+    uint8_t cookie_secret[RELAY_COOKIE_SECRET_SIZE];
+    bool has_cookie_secret;
     struct relay_join join;
     struct relay_offer offers[RELAY_MAX_OFFERS];
     bool changed;
@@ -118,5 +132,10 @@ size_t relay_handle(struct relay *relay, const uint8_t *data, size_t len,
                     const struct sockaddr_in *from, uint64_t now, struct relay_output *out);
 
 size_t relay_expire(struct relay *relay, uint64_t now, struct relay_output *out);
+
+bool relay_valid_name(const char *name);
+
+int relay_admin(struct relay *relay, size_t argc, char *const *argv, uint64_t now, FILE *text,
+                struct relay_output *out, size_t *count);
 
 #endif

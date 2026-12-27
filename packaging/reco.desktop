@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=reco
+Comment=Encrypted tunnel to another computer
+Exec=@BINDIR@/reco-gui
+Categories=Network;
+Terminal=false
+Icon=reco

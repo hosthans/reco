@@ -15,7 +15,12 @@ size_t pairing_handle_packet(struct endpoint *endpoint, const struct packet_head
 size_t pairing_handle_control(struct endpoint *endpoint, const struct control_message *message,
                               uint64_t now);
 
+size_t pairing_send_start(struct endpoint *endpoint, struct endpoint_output *out);
+
 size_t pairing_tick(struct endpoint *endpoint, uint64_t now, struct endpoint_output *out);
+
+size_t pairing_approve(struct endpoint *endpoint, bool yes, uint64_t now,
+                       struct endpoint_output *out);
 
 uint64_t pairing_next_tick(const struct endpoint *endpoint);
 

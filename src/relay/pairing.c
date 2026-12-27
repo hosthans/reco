@@ -29,8 +29,7 @@ size_t relay_handle_join(struct relay *relay, const struct packet_header *header
                          const uint8_t *data, const struct sockaddr_in *from, uint64_t now,
                          struct relay_output *out) {
     struct relay_join *join = &relay->join;
-    if (!relay_within_limit(relay, from, now) || !join->active ||
-        header->channel != join->code.ticket || now >= join->until) {
+    if (!join->active || header->channel != join->code.ticket || now >= join->until) {
         log_debug("drop: join without an open invite");
         return 0;
     }
@@ -57,6 +56,10 @@ size_t relay_handle_join(struct relay *relay, const struct packet_header *header
     if (!relay_add_member(relay, join->exchange.peer, true)) {
         log_warn("join: the list of keys is full");
         return 0;
+    }
+    struct relay_member *joined = relay_find_member(relay, join->exchange.peer);
+    if (joined != NULL && join->name[0] != '\0') {
+        snprintf(joined->name, sizeof joined->name, "%s", join->name);
     }
     relay->changed = true;
     join->active = false;
@@ -99,9 +102,6 @@ size_t relay_handle_pair(struct relay *relay, const struct packet_header *header
     }
 
     if (header->type == PACKET_PAIR_START) {
-        if (!relay_within_limit(relay, from, now)) {
-            return 0;
-        }
         if (!offer->taken) {
             offer->taken = true;
             offer->client = *from;
@@ -169,11 +169,29 @@ size_t relay_offer(struct relay *relay, struct relay_endpoint *sender, uint64_t 
     return relay_write_control(out, sender, &slot) ? 1 : 0;
 }
 
+static bool has_room_for_pair(const struct relay *relay, const uint8_t *host) {
+    size_t used = 0;
+    size_t own = 0;
+    for (size_t i = 0; i < RELAY_MAX_PAIRS; i++) {
+        const struct relay_pair *pair = &relay->pairs[i];
+        if (pair->used) {
+            used++;
+            own += memcmp(pair->host, host, RELAY_KEY_SIZE) == 0 ? 1u : 0u;
+        }
+    }
+    return used < RELAY_MAX_PAIRS && own < RELAY_MAX_PAIRS_PER_HOST;
+}
+
 size_t relay_allow(struct relay *relay, struct relay_endpoint *sender,
                    const struct control_message *message, struct relay_output *out) {
     if (!is_host(relay, sender->public_key) ||
         memcmp(message->public_key, sender->public_key, RELAY_KEY_SIZE) == 0) {
         log_info("allow rejected");
+        return 0;
+    }
+    if (!relay_pair_allowed(relay, message->public_key, sender->public_key) &&
+        !has_room_for_pair(relay, sender->public_key)) {
+        log_warn("allow rejected: no room for another client of this host");
         return 0;
     }
     const struct relay_member *member = relay_find_member(relay, message->public_key);

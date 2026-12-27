@@ -5,7 +5,7 @@
 | `make test` | C unit tests with AddressSanitizer and UBSan | nothing else |
 | `make core-check` | `src/core` uses no operating system functions | nothing else |
 | `make rust` | Rust tests and Clippy | cargo |
-| `make lab-check` | tunnel between two virtual computers | root, python, tcpdump |
+| `make lab-check` | tunnel between three virtual computers | python, tcpdump |
 | `make fuzz` | builds all fuzzers | clang |
 
 `make check` runs the first three.
@@ -32,43 +32,21 @@ Each `tests/unit/test_<name>.c` becomes a program. The Makefile finds new files 
 
 ## Test lab
 
-`tests/lab/lab.sh` creates three network namespaces that behave like three computers:
+`make lab-check` runs `tests/lab/lab.sh`, which creates three network namespaces that behave like three
+computers, without root:
 
 ```text
-client                      relay                        host
-10.2.0.2  <-------->  10.2.0.1 | 10.1.0.1  <-------->  10.1.0.2
+client                              relay                              host
+198.51.100.2  <-------->  198.51.100.1 | 192.0.2.1  <-------->  192.0.2.2
 ```
 
-The relay does not forward IP packets, so client and host cannot reach each other directly.
+The relay does not forward IP packets, so client and host cannot reach each other directly. The lab joins,
+pairs and allows the client, then checks ping through the tunnel, 20 MB over port 3389 in both directions,
+that the content is not readable at the relay, that both programs gave up their rights and that no sanitizer
+complains. `tests/lab/lab.sh check build/release` tests other binaries.
 
-```bash
-make
-sudo tests/lab/lab.sh relay-check
-```
-
-`relay-check` joins and pairs with the shown codes and then connects twice more through the relay: 10,000
-packets each time, then Close. It also checks that
-there is no direct way and that no sanitizer complains. The script reads the code from the output of the host
-and types it into the client.
-
-`make lab-check` tests ping, 20 MB over port 3389 in both directions, whether the content is readable on
-the wire, and memory errors. **It fails until the TUN step is done.**
-
-By hand, with the steps of the [quick start](../../README.md#quick-start), the relay and the host in their own
-terminals:
-
-```bash
-sudo tests/lab/lab.sh up
-sudo tests/lab/lab.sh run relay  build/debug/reco-relay --state /tmp/lab/relay
-sudo tests/lab/lab.sh run relay  build/debug/reco-relay invite --state /tmp/lab/relay
-sudo tests/lab/lab.sh run host   build/debug/reco join 10.1.0.1:51820 CODE --state /tmp/lab/host
-sudo tests/lab/lab.sh run host   build/debug/reco host --state /tmp/lab/host
-sudo tests/lab/lab.sh run client build/debug/reco connect 10.2.0.1:51820 PAIR_CODE --state /tmp/lab/client
-sudo tests/lab/lab.sh down
-```
-
-If `ip` reports `Unknown device type`, the kernel module `veth` cannot be loaded. After a kernel update,
-restart the computer.
+It needs unprivileged user namespaces and the kernel modules `veth` and `tun`. The window has its own test:
+`cargo test -p reco-gui -- --ignored` after `make`, with UDP port 51820 free.
 
 ## Fuzzing
 

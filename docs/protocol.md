@@ -77,7 +77,7 @@ Every packet starts with these 16 bytes. One UDP packet contains exactly one rec
 | 1 | 1 | Version | `0` |
 | 2 | 2 | Key ID | which handshake the keys come from |
 | 4 | 4 | Channel | given by the relay, `0` in the hop layer, the code number in join and pair packets |
-| 8 | 8 | Counter | starts at 0 for each key, always `0` in handshakes, join and pair packets |
+| 8 | 8 | Counter | starts at 0 for each key, `0` in handshakes, join and pair packets. Register init, Join start and Pair start carry the [cookie](#cookies) here |
 
 Example: data packet, key ID `0x1234`, channel `0xA1B2C3D4`, counter 5.
 
@@ -107,14 +107,16 @@ Example: data packet, key ID `0x1234`, channel `0xA1B2C3D4`, counter 5.
 | 10 | Pair start | Pair | see pairing | exactly 176 |
 | 11 | Pair reply | Pair | see pairing | exactly 176 |
 | 12 | Pair confirm | Pair | see pairing | exactly 80 |
+| 13 | Cookie | relay to endpoint | none, the cookie is in the counter field | exactly 16 |
 
 Join is between a new host and the relay. Pair is between host and a new client, forwarded by the relay.
 
 A data packet of 32 bytes has no content and serves as a keep-alive.
 
 A receiver drops a packet without an answer if the type or version is unknown, the size is wrong, the
-channel does not fit the layer, or the counter of a handshake, join or pair packet is not 0. The channel
-must be 0 in types 1 to 3 and must not be 0 in types 4 to 12.
+channel does not fit the layer, or the counter is not 0 in types 2, 4, 5, 8, 9, 11 and 12. The channel
+must be 0 in types 1 to 3 and must not be 0 in types 4 to 12. A Cookie repeats key ID and channel of the
+request, and its counter is not 0.
 
 ## Handshake
 
@@ -150,6 +152,19 @@ not. The receiver drops an init whose timestamp is not newer than the last valid
 | 8 | 4 | channel |
 
 Both sides stop the handshake if an X25519 result is all zeros.
+
+## Cookies
+
+Register init, Join start and Pair start can come from anyone, with a faked address. The relay processes 20
+of them per second without proof. After that it answers with a Cookie packet, which is not larger than the
+request and needs no memory in the relay. The endpoint stores the cookie and sends the request again with the
+cookie in the counter field, and puts it into later requests too. Only the real owner of an address receives
+the cookie, so requests with a valid cookie are limited per address, and faked senders cannot use up that
+limit.
+
+The cookie is the first 8 bytes of BLAKE2b with a random key of the relay over IPv4 address, port and the
+number of the current 2 minutes. The relay also accepts the one of the 2 minutes before. It sets the counter
+field to 0 before it processes or forwards the request.
 
 ## Encryption after the handshake
 
@@ -295,7 +310,7 @@ checked against the test vectors in appendix B.3 of the draft.
    again before every register init until the relay answers, at most 12 times.
 8. A client that finds a wrong tag in the reply stops at once and accepts no second reply. It sends a Confirm
    of zeros, so that the host shows a new code right away.
-9. A host gives up after 3 failed or expired pair codes in a row.
+9. A host gives up after 3 failed or expired pair codes in a row. It ignores Slot while a code is open.
 10. A host stores the new client when Allowed arrives. A client stores the host when it is registered.
 
 A join code is checked by the relay, so only invited hosts can register. A pair code is checked by
@@ -304,6 +319,12 @@ the two endpoints, so the relay cannot put its own key in between without guessi
 Pair packets are not protected by the hop layer. The relay forwards a Pair start from an unknown sender only
 if its ticket belongs to an open offer, and only once. Someone who guesses a ticket can use up the offer, but
 learns nothing and is not admitted without Allow from the host.
+
+### Allowing the client
+
+The right code is not enough: the host shows the fingerprint of the new client, the first 8 bytes of its
+public key, and a person has to allow it. Only then the host stores the key and sends Allow. No answer within
+45 seconds means no. A rejected client counts as a failed pairing.
 
 ## Code per connection
 
@@ -360,9 +381,9 @@ Inside the tunnel, a message that starts with the byte `0` is a message of reco.
 | New handshake in both layers | 120 seconds after the last one |
 | Keys become invalid and are deleted | 180 seconds after their handshake |
 | Highest counter | 2^60, then no more packets with this key |
-| Keep-alive in the tunnel | received data, but sent nothing for 10 seconds |
-| Client starts a new tunnel handshake | sent data, but received nothing for 15 seconds |
-| Register inits accepted by the relay | 10 per second and IPv4 address, 1000 in total |
+| Keep-alive in the tunnel | sent nothing for 10 seconds |
+| Client starts a new tunnel handshake | received nothing for 25 seconds |
+| Register inits accepted by the relay | 20 per second without a cookie; with one, 10 per second and IPv4 address, 1000 in total |
 | Ping at once, not after 25 seconds | the local network changed, or data got no answer for 5 seconds |
 | Join code becomes invalid | 10 minutes |
 | Pair code becomes invalid | 5 minutes |
@@ -382,6 +403,7 @@ A repeated init is a new one, with a new temporary key, key ID and timestamp.
    and a later change of address. A recorded or delayed packet therefore cannot redirect traffic.
 4. It opens a channel when a client asks for it, the pair is allowed and both are registered. The number is
    random, not 0 and not in use.
+   A host can have at most 4 clients.
 5. For types 4 to 6 it checks the size, that the channel exists, and that the packet comes from the stored
    address and port of one of the two endpoints. It sends the packet unchanged to the other one. These
    packets never change a stored address.
@@ -394,6 +416,9 @@ channel can make it forward garbage, which the receiving endpoint drops.
 
 After a change of address, data packets from the new address are dropped until the next Ping arrived.
 
+A host or client that is removed by command gets Closed with reason 1 for its open channels, as does the other
+side. Its sessions are deleted at once.
+
 ## Endpoint behaviour
 
 1. It accepts packets only from the address of the relay.
@@ -405,7 +430,8 @@ After a change of address, data packets from the new address are dropped until t
 5. Host and client accept a tunnel handshake only with the **stored** key of the other side. The host also
    checks that this key belongs to the channel.
 6. A new channel number replaces the old channel and its keys.
-7. It drops an inner packet if its source is not the tunnel address of the other endpoint.
+7. It drops an inner packet unless one end is the tunnel address of the client and the other the tunnel
+   address of the host or a network that was given with `--route`. Both sides check this.
 8. After a change of network it sends Ping at once. The tunnel keys stay valid.
 
 ## Reasons
@@ -424,6 +450,4 @@ After a change of address, data packets from the new address are dropped until t
 ## Not in version 0
 
 - **Padding:** packet sizes stay visible, to save bandwidth.
-- **Cookies against floods of register inits:** the limits above protect the processor of the relay, but a
-  flood with faked addresses can still block new registrations. Check this before running a public relay.
 - **Several hosts behind one endpoint.**

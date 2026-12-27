@@ -2,6 +2,7 @@
 #define RECO_ENDPOINT_CONFIG_H
 
 #include "core/crypto/code.h"
+#include "platform/tun.h"
 
 #include <net/if.h>
 #include <netinet/in.h>
@@ -10,12 +11,20 @@
 
 #define TUNNEL_DEFAULT_MTU 1280
 
-enum tunnel_command { COMMAND_JOIN, COMMAND_HOST, COMMAND_CONNECT, COMMAND_UNPAIR };
+#define CONFIG_RELAY_SIZE 261
+
+enum tunnel_command { COMMAND_JOIN, COMMAND_HOST, COMMAND_CONNECT, COMMAND_UNPAIR, COMMAND_STATUS };
 
 struct tunnel_config {
     enum tunnel_command command;
     char tun_name[IF_NAMESIZE];
     struct in_addr address;
+    struct in_addr peer_address;
+    bool events;
+    struct route routes[TUN_MAX_ROUTES];
+    size_t route_count;
+    bool test_traffic;
+    char relay_name[CONFIG_RELAY_SIZE];
     uint8_t prefix;
     uint16_t mtu;
     uint16_t listen_port;

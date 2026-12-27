@@ -1,5 +1,6 @@
 #include "endpoint/internal.h"
 
+#include "core/wire/bytes.h"
 #include "platform/log.h"
 
 #include <sodium.h>
@@ -29,6 +30,12 @@ void endpoint_start_offer(struct endpoint *endpoint) {
 
 void endpoint_start_unpair(struct endpoint *endpoint) {
     endpoint->pairing.unpairing = true;
+}
+
+size_t pairing_send_start(struct endpoint *endpoint, struct endpoint_output *out) {
+    copy_out(out, endpoint->pairing.exchange.start, PACKET_EXCHANGE_SIZE);
+    write_u64(out->data + 8, endpoint->cookie);
+    return 1;
 }
 
 static size_t give_up(struct endpoint *endpoint, const char *reason) {
@@ -117,14 +124,44 @@ static size_t handle_confirm(struct endpoint *endpoint, const struct packet_head
         pairing->retry_at = now;
         return 0;
     }
-    memcpy(endpoint->peer, pairing->exchange.peer, NOISE_KEY_SIZE);
+    memcpy(pairing->candidate, pairing->exchange.peer, NOISE_KEY_SIZE);
     exchange_wipe(&pairing->exchange);
     code_wipe(&pairing->code);
+    pairing->approval_pending = true;
+    pairing->approval_until = now + ENDPOINT_APPROVAL_MS;
+    if (!pairing->ask) {
+        return pairing_approve(endpoint, true, now, out);
+    }
+    char fingerprint[ENDPOINT_FINGERPRINT_SIZE];
+    endpoint_fingerprint(pairing->candidate, fingerprint);
+    log_info("client %s wants to pair, allow it? [y/N]", fingerprint);
+    log_event("approve", fingerprint);
+    return 0;
+}
+
+size_t pairing_approve(struct endpoint *endpoint, bool yes, uint64_t now,
+                       struct endpoint_output *out) {
+    struct pairing *pairing = &endpoint->pairing;
+    if (!pairing->approval_pending) {
+        return 0;
+    }
+    pairing->approval_pending = false;
+    if (!yes || now >= pairing->approval_until) {
+        log_warn("the client was not allowed");
+        log_event("rejected", "-");
+        sodium_memzero(pairing->candidate, sizeof pairing->candidate);
+        pairing->failures++;
+        pairing->retry_at = now;
+        return 0;
+    }
+    memcpy(endpoint->peer, pairing->candidate, NOISE_KEY_SIZE);
     pairing->offering = false;
     pairing->allow_pending = true;
     endpoint->access.paired_until = now + ENDPOINT_PAIRED_MS;
-    log_info("paired with %02x%02x%02x%02x", endpoint->peer[0], endpoint->peer[1],
-             endpoint->peer[2], endpoint->peer[3]);
+    char fingerprint[ENDPOINT_FINGERPRINT_SIZE];
+    endpoint_fingerprint(endpoint->peer, fingerprint);
+    log_info("paired with %s", fingerprint);
+    log_event("paired", fingerprint);
     return send_allow(endpoint, now, out);
 }
 
@@ -143,7 +180,7 @@ size_t pairing_handle_control(struct endpoint *endpoint, const struct control_me
                               uint64_t now) {
     struct pairing *pairing = &endpoint->pairing;
     if (message->kind == CONTROL_SLOT) {
-        if (!pairing->offering || message->channel == pairing->code.ticket) {
+        if (!pairing->offering || pairing->approval_pending || pairing->code.ticket != 0) {
             return 0;
         }
         exchange_wipe(&pairing->exchange);
@@ -153,6 +190,7 @@ size_t pairing_handle_control(struct endpoint *endpoint, const struct control_me
         char text[CODE_TEXT_SIZE];
         if (code_format(&pairing->code, text)) {
             log_info("pair code, valid for 5 minutes: %s", text);
+            log_event("pair-code", text);
         }
         sodium_memzero(text, sizeof text);
         return 0;
@@ -181,11 +219,14 @@ static size_t tick_pairing(struct endpoint *endpoint, uint64_t now, struct endpo
     }
     pairing->attempts++;
     endpoint->retry_at = endpoint_retry_time(now);
-    return copy_out(out, pairing->exchange.start, PACKET_EXCHANGE_SIZE);
+    return pairing_send_start(endpoint, out);
 }
 
 size_t pairing_tick(struct endpoint *endpoint, uint64_t now, struct endpoint_output *out) {
     struct pairing *pairing = &endpoint->pairing;
+    if (pairing->approval_pending && now >= pairing->approval_until) {
+        return pairing_approve(endpoint, false, now, out);
+    }
     if (endpoint->state == ENDPOINT_PAIRING) {
         return tick_pairing(endpoint, now, out);
     }
@@ -221,7 +262,7 @@ size_t pairing_tick(struct endpoint *endpoint, uint64_t now, struct endpoint_out
     if (pairing->allow_pending && now >= pairing->retry_at) {
         return send_allow(endpoint, now, out);
     }
-    if (!pairing->offering) {
+    if (!pairing->offering || pairing->approval_pending) {
         return 0;
     }
     if (pairing->code.ticket != 0 && now >= pairing->until) {
@@ -252,6 +293,9 @@ uint64_t pairing_next_tick(const struct endpoint *endpoint) {
     }
     if (pairing->unpairing || pairing->allow_pending) {
         return pairing->retry_at;
+    }
+    if (pairing->approval_pending) {
+        return pairing->approval_until;
     }
     if (!pairing->offering) {
         return ENDPOINT_NEVER;

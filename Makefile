@@ -32,7 +32,7 @@ APP_LIB  := $(filter-out %/main.o,$(APP_OBJ) $(RELAY_OBJ))
 TESTS    := $(TEST_SRC:tests/unit/%.c=$(BUILD)/%)
 FUZZERS  := $(FUZZ_SRC:fuzz/%.c=build/fuzz/%)
 
-.PHONY: all test lab-check rust check release fuzz core-check format format-check hooks clean help
+.PHONY: all gui test lab-check rust check release fuzz core-check format format-check hooks clean dist installer portable help
 .DEFAULT_GOAL := all
 
 all: $(BUILD)/reco $(BUILD)/reco-relay $(BUILD)/libreco.a $(BUILD)/libreco.so compile_commands.json ## build app and library (default)
@@ -59,15 +59,42 @@ $(BUILD)/test_%: $(BUILD)/tests/unit/test_%.o $(APP_LIB) $(BUILD)/libreco.a
 test: $(TESTS) ## run the C tests with AddressSanitizer and UBSan
 	@failed=0; for t in $(TESTS); do ./$$t || failed=1; done; exit $$failed
 
-lab-check: all ## test the tunnel between two virtual computers (asks for sudo)
-	sudo tests/lab/lab.sh check
+lab-check: all ## test the tunnel between three virtual computers
+	tests/lab/lab.sh check
 
 rust: ## build and test the Rust crates
 	@command -v cargo >/dev/null || { echo "cargo is missing, see README.md"; exit 1; }
 	cd rust && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings
 
+gui: all ## window for host and client
+	cd rust && cargo run -p reco-gui
+
 release: ## optimized build in build/release
 	$(MAKE) MODE=release all
+
+VERSION := $(shell awk '/define RECO_VERSION_(MAJOR|MINOR|PATCH)/{v=v s $$3; s="."} END{print v}' include/reco/reco.h)
+DIST    := reco-$(VERSION)-linux-$(shell uname -m)
+
+dist: ## release archive in build/, with window and install script
+	$(MAKE) MODE=release build/release/reco build/release/reco-relay
+	cd rust && cargo build --release -p reco-gui
+	rm -rf build/$(DIST) && mkdir -p build/$(DIST)/bin build/$(DIST)/docs
+	install -m755 build/release/reco build/release/reco-relay rust/target/release/reco-gui rust/target/release/reco-setup build/$(DIST)/bin
+	cp packaging/install.sh packaging/reco-relay.service packaging/reco.desktop packaging/reco-share packaging/reco-share.service packaging/reco.svg build/$(DIST)
+	cp README.md CHANGELOG.md build/$(DIST)
+	cp docs/security.md docs/guides/rdp.md build/$(DIST)/docs
+	tar -C build --owner=0 --group=0 -czf build/$(DIST).tar.gz $(DIST)
+	cd build && sha256sum $(DIST).tar.gz > $(DIST).tar.gz.sha256
+	@echo "build/$(DIST).tar.gz"
+
+portable: ## the installer built in Ubuntu 22.04, runs on other distributions too
+	packaging/build-portable.sh
+
+installer: dist ## one file that installs reco: build/reco-VERSION-linux-ARCH.run
+	cat packaging/run-header.sh build/$(DIST).tar.gz > build/$(DIST).run
+	chmod +x build/$(DIST).run
+	cd build && sha256sum $(DIST).run > $(DIST).run.sha256
+	@echo "build/$(DIST).run"
 
 FORBIDDEN := socket|bind|connect|listen|accept4?|send|sendto|sendmsg|recv|recvfrom|recvmsg|epoll_.*|poll|select|ioctl|open|open64|fopen|fopen64|time|clock_gettime|gettimeofday|sleep|usleep|nanosleep|printf|puts|exit|abort
 core-check: $(CORE_OBJ) ## check that src/core uses no operating system functions
@@ -79,9 +106,15 @@ check: all test core-check rust ## everything, run this before every commit
 fuzz: $(FUZZERS) ## build all fuzzers (needs clang)
 	@$(if $(FUZZERS),echo "Run for example: $(firstword $(FUZZERS)) -max_len=1500 -max_total_time=60",echo "No fuzzers yet, see fuzz/README.md")
 
+# fuzzers that reach into the relay or the endpoint need their sources too
+FUZZ_EXTRA_fuzz_relay    := src/relay/relay.c src/relay/pairing.c src/relay/cookie.c src/platform/log_linux.c
+FUZZ_EXTRA_fuzz_endpoint := src/endpoint/handler.c src/endpoint/pairing.c src/endpoint/access.c src/platform/log_linux.c
+build/fuzz/fuzz_relay: $(FUZZ_EXTRA_fuzz_relay)
+build/fuzz/fuzz_endpoint: $(FUZZ_EXTRA_fuzz_endpoint)
+
 build/fuzz/%: fuzz/%.c $(CORE_SRC) $(wildcard include/reco/*.h src/core/*.h src/core/*/*.h)
 	@mkdir -p $(@D)
-	clang -std=c17 -Iinclude -Isrc $(SODIUM_CFLAGS) -O1 -g -fsanitize=fuzzer,address,undefined $< $(CORE_SRC) $(SODIUM_LIBS) -o $@
+	clang -std=c17 $(APPFLAGS) -Iinclude -Isrc $(SODIUM_CFLAGS) -O1 -g -fsanitize=fuzzer,address,undefined $< $(FUZZ_EXTRA_$*) $(CORE_SRC) $(SODIUM_LIBS) -o $@
 
 C_FILES = $(wildcard include/reco/*.h src/*/*.[ch] src/core/*/*.[ch] tests/unit/*.[ch] fuzz/*.c)
 format: ## format all C and Rust code

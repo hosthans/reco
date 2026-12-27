@@ -34,10 +34,10 @@ struct world {
     bool types_code;
     struct queue queue;
     tamper_function tamper;
-    struct relay_output recorded[13];
+    struct relay_output recorded[14];
     struct endpoint_output first_init;
     struct endpoint_output last_control;
-    unsigned seen[13];
+    unsigned seen[14];
     unsigned readable;
 };
 
@@ -119,7 +119,7 @@ static inline void drain(struct world *world) {
             }
         }
         uint8_t type = packet.data[0];
-        if (type < 13 && world->seen[type]++ == 0) {
+        if (type < 14 && world->seen[type]++ == 0) {
             world->recorded[type] = packet;
         }
         if (world->tamper != NULL) {

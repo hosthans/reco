@@ -6,15 +6,15 @@ Two rules: no internet before encryption, and each step ends with a test.
 | --- | --- | --- |
 | 1 | UDP between two computers | done |
 | 2 | Packet format | done |
-| 3 | Relay, lab only | in progress |
-| 4 | End-to-end encryption | in progress, lab run missing |
+| 3 | Relay, lab only | done |
+| 4 | End-to-end encryption | in progress, long fuzzer run missing |
 | 5 | Encryption to the relay, changing addresses | in progress, 5d and 5g missing |
-| 6 | Pairing with a code, code per connection | done, lab run missing |
-| 7 | TUN device | |
-| 8 | RDP between real computers | |
-| 9 | Frontend and Windows | |
+| 6 | Pairing with a code, code per connection | done |
+| 7 | TUN device | done |
+| 8 | RDP between real computers | in progress |
+| 9 | Frontend and Windows | Linux window done |
 
-Until step 5 is done, reco stays in the test lab. Each box is small enough for one sitting and ends with a
+Each box is small enough for one sitting and ends with a
 commit and `make check`.
 
 ## 1. UDP between two computers
@@ -50,8 +50,7 @@ First built without encryption to the relay, which step 5 adds.
 - [x] **3b** `relay.c`: `last_seen` per endpoint, forget after 90 s, send Closed with reason 4
 - [x] **3c** `control.c`: kind 6 Close and reasons 3 and 4, with tests
 - [x] **3d** `relay.c` and `handler.c`: [closing](protocol.md#closing), also on Ctrl+C
-- [ ] **3e** `tests/lab/lab.sh`: third computer for the relay, client and host in separate networks. Written,
-      `lab.sh relay-check` has not run yet
+- [x] **3e** `tests/lab/lab.sh`: third computer for the relay, client and host in separate networks
 
 Done when client and host exchange packets in the lab although neither can reach the other directly, and a
 closed connection can be opened again.
@@ -69,7 +68,7 @@ Public keys are copied by hand in this step. Pairing follows in step 6.
 - [x] **4f** `tests/unit/test_hostile_relay.c`: a relay that swaps keys, changes, repeats and invents packets.
       All of it must be rejected
 - [x] **4g** Fuzzer for the handshake messages, `fuzz/fuzz_noise.c`
-- [ ] **4h** `lab.sh relay-check` passes, and both fuzzers run for an hour
+- [ ] **4h** all fuzzers run for an hour
 
 Done when the tests with the hostile relay pass and the lab shows no readable content on the relay.
 
@@ -105,14 +104,14 @@ connection needs the code that the host shows.
 
 ## 7. TUN device, lab only
 
-- [ ] `tun_open()` in `src/platform/tun_linux.c`, see [architecture.md](architecture.md#tun-device-on-linux)
-- [ ] Loop: `reco0` to the relay, and the relay to `reco0`
+- [x] `tun_open()` in `src/platform/tun_linux.c`, see [architecture.md](architecture.md#tun-device-on-linux)
+- [x] Loop: `reco0` to the relay, and the relay to `reco0`
 
 Done when `make lab-check` reports ok for ping, port 3389 and memory errors.
 
 ## 8. RDP between real computers
 
-- [ ] Relay on a server, run as its own user without root
+- [ ] Relay on a server, run as its own user without root (service written, not yet tried on a server)
 - [ ] Decide how long the relay keeps addresses in its log
 - [ ] Review of the cryptography by a second person
 - [ ] Real RDP session, see [guides/rdp.md](guides/rdp.md)
@@ -122,7 +121,7 @@ Done when an RDP session over a mobile hotspot runs for an hour.
 ## 9. Frontend and Windows
 
 - [ ] Endpoint functions in the safe Rust API, `rust/reco`
-- [ ] Frontend in Rust as a new crate in `rust/`: connect, disconnect, status, keys
+- [x] Frontend in Rust as a new crate in `rust/`: set up, link, allow, connect, disconnect, status
 - [ ] Windows: `udp_windows.c` and `tun_windows.c` with Wintun
 
 Done when RDP to a Windows computer works with a few clicks.

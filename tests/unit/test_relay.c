@@ -116,22 +116,67 @@ static void test_open_needs_an_allowed_pair_and_a_host(void) {
     CHECK(read_message(&world.client, &out[0]).reason == CONTROL_REASON_ENDPOINT_NOT_REGISTERED);
 }
 
+static size_t register_once(struct world *world, const struct sockaddr_in *source,
+                            struct relay_output *out) {
+    struct endpoint_output sent;
+    world->host.state = ENDPOINT_REGISTERING;
+    world->host.retry_at = 0;
+    CHECK(endpoint_tick(&world->host, 1000, &sent) == 1);
+    return relay_handle(&world->relay, sent.data, sent.len, source, 1000, out);
+}
+
 static void test_limit_for_register_inits(void) {
     struct world world = make_world(CLIENT_SEED, 0);
     struct relay_output out[RELAY_MAX_OUTPUTS];
-    struct endpoint_output sent;
-    unsigned answered = 0;
+    struct endpoint_output again;
+
+    for (int i = 0; i < 3 * RELAY_INITS_TOTAL; i++) {
+        uint8_t junk[PACKET_INIT_SIZE] = {0};
+        struct packet_header header = {.type = PACKET_REGISTER_INIT, .key_id = 1};
+        CHECK(packet_write_header(&header, junk, sizeof junk) == RECO_OK);
+        struct sockaddr_in faked = address((uint16_t)(100 + i));
+        size_t count = relay_handle(&world.relay, junk, sizeof junk, &faked, 1000, out);
+        if (i >= RELAY_FREE_INITS) {
+            CHECK(count == 1 && out[0].len == PACKET_HEADER_SIZE &&
+                  out[0].data[0] == PACKET_COOKIE);
+        }
+    }
+
+    CHECK(register_once(&world, &world.host_address, out) == 1);
+    CHECK(out[0].data[0] == PACKET_COOKIE);
+    CHECK(endpoint_handle(&world.host, out[0].data, out[0].len, &world.relay_address, 1000,
+                          &again) == 1);
+    CHECK(relay_handle(&world.relay, again.data, again.len, &world.host_address, 1000, out) == 1);
+    CHECK(out[0].data[0] == PACKET_REGISTER_REPLY);
+
+    unsigned answered = 1;
     for (int i = 0; i < 3 * RELAY_INITS_PER_SOURCE; i++) {
-        world.host.state = ENDPOINT_REGISTERING;
-        world.host.retry_at = 0;
-        CHECK(endpoint_tick(&world.host, 1000, &sent) == 1);
-        answered += (unsigned)relay_handle(&world.relay, sent.data, sent.len, &world.host_address,
-                                           1000, out);
+        answered += (unsigned)register_once(&world, &world.host_address, out);
     }
     CHECK(answered == RELAY_INITS_PER_SOURCE);
-    world.host.retry_at = 0;
-    CHECK(endpoint_tick(&world.host, 2500, &sent) == 1);
-    CHECK(relay_handle(&world.relay, sent.data, sent.len, &world.host_address, 2500, out) == 1);
+
+    struct sockaddr_in other = address(70);
+    CHECK(register_once(&world, &other, out) == 1);
+    CHECK(out[0].data[0] == PACKET_COOKIE);
+}
+
+static void test_one_host_cannot_fill_the_lists(void) {
+    struct world world = registered_world();
+    struct relay_output out[RELAY_MAX_OUTPUTS];
+    for (uint8_t i = 0; i < 2 * RELAY_MAX_PAIRS; i++) {
+        struct control_message allow = {.kind = CONTROL_ALLOW, .public_key = {i, 0xaa}};
+        send_message(&world, &world.host, &world.host_address, &allow, out);
+    }
+    size_t pairs = 0;
+    size_t members = 0;
+    for (size_t i = 0; i < RELAY_MAX_PAIRS; i++) {
+        pairs += world.relay.pairs[i].used ? 1u : 0u;
+    }
+    for (size_t i = 0; i < RELAY_MAX_MEMBERS; i++) {
+        members += world.relay.members[i].used ? 1u : 0u;
+    }
+    CHECK(pairs == RELAY_MAX_PAIRS_PER_HOST);
+    CHECK(members == 2 + RELAY_MAX_PAIRS_PER_HOST - 1);
 }
 
 static void test_old_keys_are_deleted(void) {
@@ -170,7 +215,7 @@ static void test_list_file(void) {
     memset(b, 2, sizeof b);
     CHECK(relay_pair_allowed(&relay, a, b));
     CHECK(!relay_pair_allowed(&relay, b, a));
-    CHECK(load(&relay, path, "host " A " extra\n") == -EINVAL);
+    CHECK(load(&relay, path, "host " A " two words\n") == -EINVAL);
     CHECK(load(&relay, path, "host 01\n") == -EINVAL);
     CHECK(load(&relay, path, "pair " A "\n") == -EINVAL);
     CHECK(load(&relay, path, "friend " A "\n") == -EINVAL);
@@ -186,6 +231,7 @@ int main(void) {
     test_address_moves_only_with_new_packets();
     test_open_needs_an_allowed_pair_and_a_host();
     test_limit_for_register_inits();
+    test_one_host_cannot_fill_the_lists();
     test_old_keys_are_deleted();
     test_list_file();
     return TEST_RESULT();

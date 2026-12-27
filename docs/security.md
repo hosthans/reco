@@ -1,10 +1,9 @@
 # Security
 
 > [!WARNING]
-> **In effect now:** pairing with a code instead of copied keys, encryption to the relay and end to end, and a
-> code from the host for every new connection. **Not in effect:** nobody but the author has reviewed the
-> cryptography code, and reco has only run on one computer and in tests. Do not rely on it for anything
-> important yet.
+> **In effect now:** pairing with a code and a confirmation on the host, encryption to the relay and end to
+> end, and a code from the host for every new connection. **Not in effect:** nobody but the author has reviewed
+> the cryptography code, and reco has not yet run between real computers over the internet.
 
 ## Who can do what
 
@@ -30,6 +29,11 @@
 | Connect with a stolen client key | a code from the screen of the host, 10 wrong codes lock the host |
 | Decrypt old recordings with a stolen key | temporary keys per handshake |
 | Use the relay without permission | list of allowed pairs of public keys |
+| Block registrations with faked addresses | cookies, which only the owner of an address receives |
+| Fill the lists of the relay with a taken over host | at most 4 clients per host |
+| Use an intercepted link before the real client does | the host shows who asks and a person has to allow it |
+| Reach other networks through the other computer | only the tunnel addresses and what the host lists with `--route` |
+| Misuse the right to create network devices | only private networks of /16 or smaller, the right is given up at once, group `reco` only |
 
 ## What is not protected
 
@@ -38,7 +42,10 @@
 - **Applications can reveal addresses themselves.** reco does not change the content of the tunnel.
   Some protocols send local addresses or computer names, and RDP is one of them.
 - **Availability:** without the relay there is no connection.
-- **An endpoint that is taken over** has full access to the tunnel. Limit it with a firewall on `reco0`.
+- **A paired client reaches every service of the host** that listens on all addresses, not only RDP. An
+  endpoint that is taken over does too. Limit it with a firewall on `reco0`.
+- **Shared devices** see the host as the sender, and `reco-share` lets the host forward packets like a router.
+- **Members of the group `reco`** can create the tunnel, which changes the network of the whole computer.
 
 reco comes on top of the login and encryption of RDP. It does not replace them.
 
@@ -49,11 +56,11 @@ reco comes on top of the login and encryption of RDP. It does not replace them.
 | Private keys are not locked into memory and core dumps are not disabled | someone with access to the computer may find them |
 | A host forgets timestamps when it restarts | a recorded tunnel init gets a reply, but no session and no data |
 | The relay forgets timestamps when it restarts | a recorded register init gets a reply, but no session |
-| Register inits with faked addresses fill the limit of the relay | new registrations are delayed while the flood lasts |
+| A flood larger than the relay or its line can read | packets are lost while it lasts |
+| Many real addresses that fetch cookies can use up the 1000 requests per second | new registrations are delayed while this lasts |
 | The host writes the code to its log output | whoever can read the log while the code is valid can use it with a stolen key |
-| Changes in the list file of the relay need a restart | a removed key stays allowed until then |
+| Changes made by hand in the list file of the relay need a restart | use `reco-relay remove` instead |
 | Someone who guesses the ticket of an invite or pair code (20 bits) and sends a packet first | the code is used up, a new one is needed; nothing is learned |
-| A joined host is removed only by editing the list file of the relay | there is no command for it yet |
 | A clock that jumps far ahead and back on the client | the host refuses new handshakes until it is restarted |
 
 ## Keys
@@ -63,12 +70,13 @@ reco comes on top of the login and encryption of RDP. It does not replace them.
   `~/.config/reco-relay`), readable only by the owner. Never copy or commit these files.
 - Public keys are exchanged only by [join and pairing](protocol.md#pairing) with a code. A key from the relay
   is never accepted without a code.
-- Pass a code to the other computer yourself. Someone who sees it before you use it can take your place. The
-  host shows who paired, so check it.
+- Pass a code or link to the other computer yourself. Someone who sees it before you use it can try to take
+  your place. Allow a client only if it shows the same fingerprint as the host.
 - The code is an argument of `reco join` and `reco connect`, so other users of that computer can see it in the
   process list while the command runs. It is used up by then.
 - A lost or stolen computer: run `reco unpair` on the other one, which also removes the pair on the relay.
   A taken over relay can ignore this, so the removal on the endpoint is what counts.
+- The relay takes commands only on a socket in its own directory, from its own user or root.
 - Cryptography comes from libsodium. Noise and CPace are written here and checked against published test
   vectors, the key confirmation of CPace only against itself. Test vectors do not prove safety, so let a second
   person review this code before it matters.

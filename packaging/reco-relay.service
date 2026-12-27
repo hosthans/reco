@@ -1,0 +1,33 @@
+[Unit]
+Description=reco relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=reco-relay
+Group=reco-relay
+ExecStart=@BINDIR@/reco-relay --state /var/lib/reco-relay
+StateDirectory=reco-relay
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+
+# The relay needs one UDP socket and its own directory, nothing else.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

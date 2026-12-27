@@ -23,7 +23,28 @@ static uint16_t new_key_id(uint16_t taken) {
     return key_id;
 }
 
+void endpoint_fingerprint(const uint8_t *public_key, char *out) {
+    sodium_bin2hex(out, ENDPOINT_FINGERPRINT_SIZE, public_key, ENDPOINT_FINGERPRINT_SIZE / 2);
+}
+
+static void set_connected(struct endpoint *endpoint, bool connected) {
+    if (endpoint->connected != connected) {
+        endpoint->connected = connected;
+        if (connected) {
+            char peer[ENDPOINT_FINGERPRINT_SIZE];
+            endpoint_fingerprint(endpoint->peer, peer);
+            log_info("connected to %s", peer);
+            log_event("connected", peer);
+        } else {
+            log_info("disconnected");
+            log_event("disconnected", "-");
+        }
+    }
+}
+
 static void drop_tunnel(struct endpoint *endpoint) {
+    set_connected(endpoint, false);
+    endpoint->inbound_len = 0;
     session_wipe(&endpoint->current);
     session_wipe(&endpoint->next);
     noise_wipe(&endpoint->handshake);
@@ -67,7 +88,8 @@ static size_t send_register(struct endpoint *endpoint, uint64_t now, struct endp
     uint8_t payload[SESSION_TIMESTAMP_SIZE];
     write_u64(payload, next_timestamp(endpoint, now));
 
-    struct packet_header header = {.type = PACKET_REGISTER_INIT, .key_id = endpoint->hop_key_id};
+    struct packet_header header = {
+        .type = PACKET_REGISTER_INIT, .key_id = endpoint->hop_key_id, .counter = endpoint->cookie};
     if (!start_packet(out, &header, PACKET_INIT_SIZE) ||
         noise_start_initiator(&endpoint->hop_handshake, &endpoint->identity, endpoint->relay_key,
                               prologue, sizeof prologue) != RECO_OK ||
@@ -78,7 +100,22 @@ static size_t send_register(struct endpoint *endpoint, uint64_t now, struct endp
         return 0;
     }
     endpoint->hop_handshaking = true;
-    log_info("sending register init");
+    log_debug("sending register init");
+    if (endpoint->state == ENDPOINT_REGISTERING) {
+        endpoint->register_attempts++;
+        if (endpoint->register_attempts == 1) {
+            log_info("connecting to the relay");
+            log_event("relay-state", "connecting");
+        } else if (endpoint->pairing.confirm_pending) {
+            if (endpoint->register_attempts == 2) {
+                log_info("waiting for the host to allow this computer");
+            }
+        } else if (endpoint->register_attempts == ENDPOINT_QUIET_ATTEMPTS) {
+            log_warn("the relay does not answer: is it running, are name and port right, and is "
+                     "this computer still in reco-relay list? Trying again in the background");
+            log_event("relay-state", "offline");
+        }
+    }
     return 1;
 }
 
@@ -101,14 +138,17 @@ static size_t send_ping(struct endpoint *endpoint, struct endpoint_output *out) 
 static size_t send_open(struct endpoint *endpoint, struct endpoint_output *out) {
     struct control_message open = {.kind = CONTROL_OPEN};
     memcpy(open.public_key, endpoint->peer, CONTROL_KEY_SIZE);
-    log_info("sending open");
+    log_debug("sending open");
+    if (endpoint->open_attempts++ == 0) {
+        log_info("asking the relay for the host");
+    }
     return endpoint_send_control(endpoint, &open, out);
 }
 
 static size_t send_close(struct endpoint *endpoint, struct endpoint_output *out) {
     struct control_message message = {.kind = CONTROL_CLOSE, .channel = endpoint->closing_channel};
     memcpy(message.public_key, endpoint->peer, CONTROL_KEY_SIZE);
-    log_info("sending close for channel %08x", endpoint->closing_channel);
+    log_debug("sending close for channel %08x", endpoint->closing_channel);
     return endpoint_send_control(endpoint, &message, out);
 }
 
@@ -121,6 +161,10 @@ static size_t send_sealed(struct session *session, const uint8_t *plain, size_t 
 }
 
 static size_t send_data(struct endpoint *endpoint, uint64_t now, struct endpoint_output *out) {
+    endpoint->sent_at = now;
+    if (endpoint->tunnel) {
+        return send_sealed(&endpoint->current, test_payload, 0, out);
+    }
     endpoint->answer_at = now + ENDPOINT_ANSWER_MS;
     return send_sealed(&endpoint->current, test_payload, sizeof test_payload, out);
 }
@@ -167,7 +211,7 @@ static size_t start_handshake(struct endpoint *endpoint, uint64_t now,
         return 0;
     }
     endpoint->handshaking = true;
-    log_info("sending tunnel init");
+    log_debug("sending tunnel init");
     return 1;
 }
 
@@ -289,7 +333,9 @@ static size_t handle_register_reply(struct endpoint *endpoint, const struct pack
         endpoint->state = endpoint->channel != 0 ? ENDPOINT_CONNECTED : ENDPOINT_REGISTERED;
         endpoint->missed_pings = 0;
         endpoint->ping_at = now + ENDPOINT_PING_MS;
+        endpoint->register_attempts = 0;
         log_info("registered at the relay");
+        log_event("relay-state", "online");
         if (endpoint->pairing.confirm_pending) {
             endpoint->pairing.confirm_pending = false;
             endpoint->pairing.attempts = 0;
@@ -304,13 +350,50 @@ static size_t handle_register_reply(struct endpoint *endpoint, const struct pack
     return send_ping(endpoint, out);
 }
 
+static size_t handle_cookie(struct endpoint *endpoint, const struct packet_header *header,
+                            uint64_t now, struct endpoint_output *out) {
+    if (header->counter == endpoint->cookie) {
+        return 0;
+    }
+    if (endpoint->hop_handshaking && header->channel == 0 &&
+        header->key_id == endpoint->hop_key_id) {
+        endpoint->cookie = header->counter;
+        return send_register(endpoint, now, out);
+    }
+    if (endpoint->state == ENDPOINT_PAIRING && endpoint->pairing.exchange.started &&
+        header->channel == endpoint->pairing.code.ticket) {
+        endpoint->cookie = header->counter;
+        return pairing_send_start(endpoint, out);
+    }
+    log_debug("drop: cookie for nothing we sent");
+    return 0;
+}
+
+static const char *closed_text(uint8_t reason) {
+    switch (reason) {
+    case CONTROL_REASON_PAIR_NOT_ALLOWED:
+        return "the relay does not allow this connection, was it removed there?";
+    case CONTROL_REASON_ENDPOINT_NOT_REGISTERED:
+        return "the other computer is not online, waiting for it";
+    case CONTROL_REASON_CLOSED_BY_PEER:
+        return "the other computer closed the connection";
+    case CONTROL_REASON_ENDPOINT_FORGOTTEN:
+        return "the other computer is gone";
+    default:
+        return "the connection was closed";
+    }
+}
+
 static size_t handle_closed(struct endpoint *endpoint, const struct control_message *message,
                             uint64_t now) {
     if (endpoint->channel != 0 && message->channel != 0 && message->channel != endpoint->channel) {
         log_debug("drop: closed for an old channel %08x", message->channel);
         return 0;
     }
-    log_info("relay: channel closed or not possible, reason %u", message->reason);
+    if (message->reason != endpoint->closed_reason) {
+        endpoint->closed_reason = message->reason;
+        log_info("%s", closed_text(message->reason));
+    }
     if (endpoint->client && message->reason == CONTROL_REASON_CLOSED_BY_PEER &&
         endpoint->access.token_channel == 0) {
         log_warn("the host closed the connection without accepting a code");
@@ -386,8 +469,68 @@ static size_t handle_control(struct endpoint *endpoint, const uint8_t *data, siz
     drop_tunnel(endpoint);
     endpoint->channel = message.channel;
     endpoint->state = ENDPOINT_CONNECTED;
+    endpoint->open_attempts = 0;
+    endpoint->closed_reason = CONTROL_REASON_NONE;
     log_info("channel %08x opened", endpoint->channel);
     return endpoint->client ? start_handshake(endpoint, now, out) : 0;
+}
+
+static bool in_route(const struct endpoint *endpoint, const uint8_t *address) {
+    uint32_t wanted;
+    memcpy(&wanted, address, sizeof wanted);
+    for (size_t i = 0; i < endpoint->route_count; i++) {
+        const struct route *route = &endpoint->routes[i];
+        uint32_t mask = htonl(UINT32_MAX << (32 - route->prefix));
+        if ((wanted & mask) == (route->network.s_addr & mask)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The client has one address. The host has its own and, for the client, those of the shared
+// networks. Everything else is dropped on both sides.
+static bool passes(const struct endpoint *endpoint, const uint8_t *packet, size_t len,
+                   bool outgoing) {
+    if (len < 20 || len > SESSION_MAX_PLAIN_SIZE || packet[0] >> 4 != 4) {
+        return false;
+    }
+    bool from_client = outgoing == endpoint->client;
+    const uint8_t *client = packet + (from_client ? 12 : 16);
+    const uint8_t *host = packet + (from_client ? 16 : 12);
+    const struct in_addr *client_address =
+        endpoint->client ? &endpoint->own_address : &endpoint->peer_address;
+    const struct in_addr *host_address =
+        endpoint->client ? &endpoint->peer_address : &endpoint->own_address;
+    return memcmp(client, &client_address->s_addr, 4) == 0 &&
+           (memcmp(host, &host_address->s_addr, 4) == 0 || in_route(endpoint, host));
+}
+
+static void deliver(struct endpoint *endpoint, const uint8_t *plain, size_t len) {
+    if (len == 0) {
+        return;
+    }
+    if (!passes(endpoint, plain, len, false)) {
+        log_debug("drop: inner packet with foreign addresses");
+        return;
+    }
+    memcpy(endpoint->inbound, plain, len);
+    endpoint->inbound_len = len;
+}
+
+size_t endpoint_send_packet(struct endpoint *endpoint, const uint8_t *packet, size_t len,
+                            uint64_t now, struct endpoint_output *out) {
+    if (!endpoint->tunnel || endpoint->state != ENDPOINT_CONNECTED || !endpoint->current.active ||
+        !endpoint->access.verified || !passes(endpoint, packet, len, true)) {
+        return 0;
+    }
+    endpoint->sent_at = now;
+    return send_sealed(&endpoint->current, packet, len, out);
+}
+
+size_t endpoint_approve(struct endpoint *endpoint, bool yes, uint64_t now,
+                        struct endpoint_output *out) {
+    return pairing_approve(endpoint, yes, now, out);
 }
 
 static size_t host_data(struct endpoint *endpoint, const uint8_t *plain, size_t len, uint64_t now,
@@ -395,6 +538,10 @@ static size_t host_data(struct endpoint *endpoint, const uint8_t *plain, size_t 
     if (len == 0 || plain[0] != 0) {
         if (!endpoint->access.verified) {
             log_debug("drop: data before the code");
+            return 0;
+        }
+        if (endpoint->tunnel) {
+            deliver(endpoint, plain, len);
             return 0;
         }
         return send_sealed(&endpoint->current, plain, len, out);
@@ -410,6 +557,10 @@ static size_t host_data(struct endpoint *endpoint, const uint8_t *plain, size_t 
     }
     size_t count = send_sealed(&endpoint->current, reply.data, reply.len, out);
     sodium_memzero(&reply, sizeof reply);
+    if (endpoint->access.verified) {
+        endpoint->sent_at = now;
+        set_connected(endpoint, true);
+    }
     return count;
 }
 
@@ -419,10 +570,18 @@ static size_t client_data(struct endpoint *endpoint, const uint8_t *plain, size_
         enum access_result result = access_client(&endpoint->access, endpoint->channel, plain, len);
         if (result == ACCESS_PROMPT) {
             log_info("enter the code that the host shows");
+            log_event("code-needed", "-");
+        }
+        if (result == ACCESS_GRANTED) {
+            set_connected(endpoint, true);
         }
         return result == ACCESS_GRANTED ? send_data(endpoint, now, out) : 0;
     }
     if (!endpoint->access.verified) {
+        return 0;
+    }
+    if (endpoint->tunnel) {
+        deliver(endpoint, plain, len);
         return 0;
     }
     if (len != sizeof test_payload || memcmp(plain, test_payload, len) != 0) {
@@ -460,6 +619,7 @@ static size_t handle_data(struct endpoint *endpoint, const struct packet_header 
         log_debug("drop: data does not verify or was seen before");
         return 0;
     }
+    endpoint->received_at = now;
     if (endpoint->client) {
         return client_data(endpoint, plain, plain_len, now, out);
     }
@@ -528,6 +688,9 @@ size_t endpoint_handle(struct endpoint *endpoint, const uint8_t *data, size_t le
     if (header.type == PACKET_CONTROL) {
         return handle_control(endpoint, data, len, now, out);
     }
+    if (header.type == PACKET_COOKIE) {
+        return handle_cookie(endpoint, &header, now, out);
+    }
     if (header.type >= PACKET_JOIN_START) {
         return pairing_handle_packet(endpoint, &header, data, now, out);
     }
@@ -541,7 +704,12 @@ static bool waiting_for_channel(const struct endpoint *endpoint) {
 }
 
 static bool waiting_for_answer(const struct endpoint *endpoint) {
-    return endpoint->client && endpoint->state == ENDPOINT_CONNECTED && endpoint->current.active &&
+    return !endpoint->tunnel && endpoint->client && endpoint->state == ENDPOINT_CONNECTED &&
+           endpoint->current.active && endpoint->access.verified;
+}
+
+static bool carries_traffic(const struct endpoint *endpoint) {
+    return endpoint->tunnel && endpoint->state == ENDPOINT_CONNECTED && endpoint->current.active &&
            endpoint->access.verified;
 }
 
@@ -599,6 +767,16 @@ size_t endpoint_tick(struct endpoint *endpoint, uint64_t now, struct endpoint_ou
         log_warn("no answer through channel %08x", endpoint->channel);
         endpoint->failed = true;
         return endpoint_close(endpoint, now, out);
+    }
+    if (carries_traffic(endpoint) && endpoint->client && !endpoint->handshaking &&
+        now - endpoint->received_at >= ENDPOINT_SILENCE_MS) {
+        log_warn("nothing received, new handshake");
+        endpoint->received_at = now;
+        endpoint->handshake_attempts = 0;
+        return start_handshake(endpoint, now, out);
+    }
+    if (carries_traffic(endpoint) && now - endpoint->sent_at >= ENDPOINT_KEEPALIVE_MS) {
+        return send_data(endpoint, now, out);
     }
     if (now >= endpoint->ping_at) {
         if (endpoint->missed_pings >= ENDPOINT_MAX_MISSED_PINGS) {
@@ -680,6 +858,12 @@ uint64_t endpoint_next_tick(const struct endpoint *endpoint) {
     }
     if (waiting_for_access(endpoint)) {
         next = earlier(next, endpoint->hello_at);
+    }
+    if (carries_traffic(endpoint)) {
+        next = earlier(next, endpoint->sent_at + ENDPOINT_KEEPALIVE_MS);
+        if (endpoint->client && !endpoint->handshaking) {
+            next = earlier(next, endpoint->received_at + ENDPOINT_SILENCE_MS);
+        }
     }
     if (!endpoint->client && endpoint->state == ENDPOINT_CONNECTED && endpoint->channel != 0 &&
         endpoint->access.code_channel == endpoint->channel) {

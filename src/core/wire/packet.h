@@ -29,6 +29,7 @@ enum packet_type {
     PACKET_PAIR_START = 10,
     PACKET_PAIR_REPLY = 11,
     PACKET_PAIR_CONFIRM = 12,
+    PACKET_COOKIE = 13,
 };
 
 struct packet_header {

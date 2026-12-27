@@ -134,6 +134,8 @@ struct relay_channel *relay_open_channel(struct relay *relay, struct relay_endpo
     unused->id = id;
     unused->client = client;
     unused->host = host;
+    unused->opened_at = 0;
+    unused->bytes = 0;
     return unused;
 }
 
@@ -228,12 +230,17 @@ size_t relay_expire(struct relay *relay, uint64_t now, struct relay_output *out)
     return count;
 }
 
-bool relay_within_limit(struct relay *relay, const struct sockaddr_in *from, uint64_t now) {
+void relay_new_window(struct relay *relay, uint64_t now) {
     if (now - relay->rate_window >= 1000) {
         relay->rate_window = now;
         relay->inits_total = 0;
+        relay->free_inits = 0;
         memset(relay->sources, 0, sizeof relay->sources);
     }
+}
+
+bool relay_within_limit(struct relay *relay, const struct sockaddr_in *from, uint64_t now) {
+    relay_new_window(relay, now);
     if (relay->inits_total >= RELAY_INITS_TOTAL) {
         return false;
     }
@@ -317,9 +324,6 @@ static size_t answer_register(struct relay *relay, struct noise_handshake *hands
 static size_t handle_register(struct relay *relay, const struct packet_header *header,
                               const uint8_t *data, const struct sockaddr_in *from, uint64_t now,
                               struct relay_output *out) {
-    if (!relay_within_limit(relay, from, now)) {
-        return 0;
-    }
     struct noise_handshake handshake;
     size_t count = answer_register(relay, &handshake, header, data, from, now, out);
     noise_wipe(&handshake);
@@ -368,7 +372,8 @@ static struct relay_endpoint *open_control(struct relay *relay, const struct pac
 }
 
 static size_t open_for(struct relay *relay, struct relay_endpoint *sender,
-                       const struct control_message *message, struct relay_output *out) {
+                       const struct control_message *message, uint64_t now,
+                       struct relay_output *out) {
     struct control_message closed = {.kind = CONTROL_CLOSED};
     memcpy(closed.public_key, message->public_key, RELAY_KEY_SIZE);
 
@@ -389,6 +394,9 @@ static size_t open_for(struct relay *relay, struct relay_endpoint *sender,
         return 0;
     }
 
+    if (channel->opened_at == 0) {
+        channel->opened_at = now;
+    }
     struct control_message opened = {.kind = CONTROL_OPENED, .channel = channel->id};
     memcpy(opened.public_key, host->public_key, RELAY_KEY_SIZE);
     if (!relay_write_control(&out[0], sender, &opened)) {
@@ -424,7 +432,7 @@ static size_t handle_control(struct relay *relay, const struct packet_header *he
         return relay_write_control(out, sender, &pong) ? 1 : 0;
     }
     if (message.kind == CONTROL_OPEN) {
-        return open_for(relay, sender, &message, out);
+        return open_for(relay, sender, &message, now, out);
     }
     if (message.kind == CONTROL_CLOSE) {
         return close_channel(relay, sender, &message, out);
@@ -451,6 +459,21 @@ size_t relay_handle(struct relay *relay, const uint8_t *data, size_t len,
     if (packet_parse(data, len, &header) != RECO_OK) {
         log_debug("drop from %s: malformed packet of %zu bytes", sender_text, len);
         return 0;
+    }
+
+    uint8_t without_cookie[PACKET_EXCHANGE_SIZE];
+    if (header.type == PACKET_REGISTER_INIT || header.type == PACKET_JOIN_START ||
+        header.type == PACKET_PAIR_START) {
+        size_t replies = 0;
+        if (!relay_admit(relay, &header, from, now, out, &replies)) {
+            return replies;
+        }
+        memcpy(without_cookie, data, len);
+        header.counter = 0;
+        if (packet_write_header(&header, without_cookie, sizeof without_cookie) != RECO_OK) {
+            return 0;
+        }
+        data = without_cookie;
     }
 
     if (header.type == PACKET_REGISTER_INIT) {
@@ -489,6 +512,7 @@ size_t relay_handle(struct relay *relay, const uint8_t *data, size_t len,
         return 0;
     }
 
+    channel->bytes += len;
     out->to = target->address;
     out->len = len;
     memcpy(out->data, data, len);

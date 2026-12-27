@@ -1,0 +1,122 @@
+#include "world.h"
+
+#include <string.h>
+
+static struct in_addr ip(const char *text) {
+    struct in_addr result;
+    CHECK(inet_pton(AF_INET, text, &result) == 1);
+    return result;
+}
+
+static struct world tunnel_world(void) {
+    struct world world = make_world(CLIENT_SEED, 0);
+    world.client.tunnel = world.host.tunnel = true;
+    world.client.own_address = world.host.peer_address = ip("10.77.0.2");
+    world.host.own_address = world.client.peer_address = ip("10.77.0.1");
+    run(&world, 3000);
+    CHECK(world.client.connected && world.host.connected);
+    return world;
+}
+
+static void make_packet(uint8_t *packet, size_t len, const char *source, const char *destination) {
+    memset(packet, 0, len);
+    packet[0] = 0x45;
+    struct in_addr from = ip(source), to = ip(destination);
+    memcpy(packet + 12, &from.s_addr, 4);
+    memcpy(packet + 16, &to.s_addr, 4);
+}
+
+static void test_packets_cross_in_both_directions(void) {
+    struct world world = tunnel_world();
+    uint8_t packet[SESSION_MAX_PLAIN_SIZE];
+    struct endpoint_output out, answer;
+
+    make_packet(packet, sizeof packet, "10.77.0.2", "10.77.0.1");
+    CHECK(endpoint_send_packet(&world.client, packet, sizeof packet, world.now, &out) == 1);
+    CHECK(endpoint_handle(&world.host, out.data, out.len, &world.relay_address, world.now,
+                          &answer) == 0);
+    CHECK(world.host.inbound_len == sizeof packet);
+    CHECK(memcmp(world.host.inbound, packet, sizeof packet) == 0);
+
+    make_packet(packet, 40, "10.77.0.1", "10.77.0.2");
+    CHECK(endpoint_send_packet(&world.host, packet, 40, world.now, &out) == 1);
+    CHECK(endpoint_handle(&world.client, out.data, out.len, &world.relay_address, world.now,
+                          &answer) == 0);
+    CHECK(world.client.inbound_len == 40);
+}
+
+static void test_foreign_addresses_are_dropped(void) {
+    struct world world = tunnel_world();
+    uint8_t packet[40];
+    struct endpoint_output out, answer;
+
+    make_packet(packet, sizeof packet, "10.77.0.2", "192.168.1.1");
+    CHECK(endpoint_send_packet(&world.client, packet, sizeof packet, world.now, &out) == 0);
+    make_packet(packet, sizeof packet, "10.77.0.9", "10.77.0.1");
+    CHECK(endpoint_send_packet(&world.client, packet, sizeof packet, world.now, &out) == 0);
+
+    world.client.peer_address = ip("192.168.1.1");
+    make_packet(packet, sizeof packet, "10.77.0.2", "192.168.1.1");
+    CHECK(endpoint_send_packet(&world.client, packet, sizeof packet, world.now, &out) == 1);
+    CHECK(endpoint_handle(&world.host, out.data, out.len, &world.relay_address, world.now,
+                          &answer) == 0);
+    CHECK(world.host.inbound_len == 0);
+}
+
+static void test_an_idle_tunnel_stays_connected(void) {
+    struct world world = tunnel_world();
+    uint32_t channel = world.client.channel;
+    run(&world, 600000);
+    CHECK(world.client.connected && world.host.connected && !world.client.failed);
+    CHECK(world.client.channel == channel);
+}
+
+static bool crosses(struct world *world, struct endpoint *from, struct endpoint *to,
+                    const char *source, const char *destination) {
+    uint8_t packet[40];
+    struct endpoint_output out, answer;
+    make_packet(packet, sizeof packet, source, destination);
+    if (endpoint_send_packet(from, packet, sizeof packet, world->now, &out) != 1) {
+        return false;
+    }
+    to->inbound_len = 0;
+    CHECK(endpoint_handle(to, out.data, out.len, &world->relay_address, world->now, &answer) == 0);
+    return to->inbound_len == sizeof packet;
+}
+
+static void share(struct endpoint *endpoint, const char *network, uint8_t prefix) {
+    endpoint->routes[endpoint->route_count++] =
+        (struct route){.network = ip(network), .prefix = prefix};
+}
+
+static void test_only_shared_devices_are_reachable(void) {
+    struct world world = tunnel_world();
+    share(&world.host, "192.168.1.50", 32);
+    share(&world.host, "192.168.2.0", 24);
+    share(&world.client, "192.168.0.0", 16);
+
+    CHECK(crosses(&world, &world.client, &world.host, "10.77.0.2", "192.168.1.50"));
+    CHECK(crosses(&world, &world.host, &world.client, "192.168.1.50", "10.77.0.2"));
+    CHECK(crosses(&world, &world.client, &world.host, "10.77.0.2", "192.168.2.200"));
+    // the client asks for more than the host shares
+    CHECK(!crosses(&world, &world.client, &world.host, "10.77.0.2", "192.168.1.51"));
+    CHECK(!crosses(&world, &world.client, &world.host, "10.77.0.2", "192.168.3.1"));
+    // nobody may pretend to be a shared device towards the host
+    CHECK(!crosses(&world, &world.client, &world.host, "192.168.1.50", "10.77.0.1"));
+}
+
+static void test_a_host_cannot_send_from_elsewhere(void) {
+    struct world world = tunnel_world();
+    share(&world.host, "192.168.0.0", 16);
+    CHECK(!crosses(&world, &world.host, &world.client, "192.168.1.50", "10.77.0.2"));
+}
+
+int main(void) {
+    CHECK(reco_init() == RECO_OK);
+    test_packets_cross_in_both_directions();
+    test_foreign_addresses_are_dropped();
+    test_an_idle_tunnel_stays_connected();
+    test_only_shared_devices_are_reachable();
+    test_a_host_cannot_send_from_elsewhere();
+    return TEST_RESULT();
+}

@@ -54,5 +54,29 @@ int main(void) {
     CHECK(PARSE(&c, "host", "--tun", "a-name-that-is-too-long") == CONFIG_ERROR);
     CHECK(PARSE(&c, "host", "--allow", "00") == CONFIG_ERROR);
 
+    CHECK(PARSE(&c, "connect", "localhost:4000", CODE) == CONFIG_OK);
+    CHECK(c.relay.sin_addr.s_addr == inet_addr("127.0.0.1"));
+    CHECK(strcmp(c.relay_name, "localhost:4000") == 0);
+    CHECK(PARSE(&c, "connect", "a b:4000", CODE) == CONFIG_ERROR);
+    CHECK(PARSE(&c, "connect", ":4000", CODE) == CONFIG_ERROR);
+    CHECK(PARSE(&c, "status", "--events") == CONFIG_OK);
+    CHECK(c.command == COMMAND_STATUS && c.events);
+    CHECK(PARSE(&c, "host", "--test", "--peer-address", "10.0.0.9") == CONFIG_OK);
+    CHECK(c.test_traffic && c.peer_address.s_addr == inet_addr("10.0.0.9"));
+
+    CHECK(PARSE(&c, "host", "--address", "8.8.8.8/24") == CONFIG_ERROR);
+    CHECK(PARSE(&c, "host", "--address", "10.0.0.1/8") == CONFIG_ERROR);
+    CHECK(PARSE(&c, "host", "--address", "192.168.7.1/24") == CONFIG_OK);
+    CHECK(PARSE(&c, "host", "--address", "172.31.0.1/16") == CONFIG_OK);
+    CHECK(PARSE(&c, "host", "--address", "172.32.0.1/16") == CONFIG_ERROR);
+    CHECK(PARSE(&c, "host", "--address", "100.100.0.1/16") == CONFIG_OK);
+
+    CHECK(PARSE(&c, "host", "--route", "192.168.1.50", "--route", "10.5.7.9/24") == CONFIG_OK);
+    CHECK(c.route_count == 2 && c.routes[0].prefix == 32 && c.routes[1].prefix == 24);
+    CHECK(c.routes[1].network.s_addr == inet_addr("10.5.7.0"));
+    CHECK(PARSE(&c, "connect", "--route", "8.8.8.8") == CONFIG_ERROR);
+    CHECK(PARSE(&c, "connect", "--route", "10.0.0.0/8") == CONFIG_ERROR);
+    CHECK(PARSE(&c, "connect", "--route", "192.168.1.0/x") == CONFIG_ERROR);
+
     return TEST_RESULT();
 }

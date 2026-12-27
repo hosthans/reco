@@ -1,0 +1,13 @@
+[Unit]
+Description=Let the reco client reach the network of this host
+After=network-online.target nftables.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=@BINDIR@/reco-share on
+ExecStop=@BINDIR@/reco-share off
+
+[Install]
+WantedBy=multi-user.target

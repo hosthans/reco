@@ -4,7 +4,23 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions: [SemVer](https
 
 ## Unreleased
 
+## 0.1.0 - 2026-12-27
+
 ### Added
+
+- Tunnel for applications: network device `reco0` on Linux, only packets between the two tunnel addresses
+  pass, keep-alive and new handshake after silence
+- The host asks before it pairs a new client
+- Window `reco-gui` for host and client, pairing with a `reco://` link
+- The window shows relay, other computer, duration and traffic; `reco` logs changes instead of retries
+- Portable build inside Ubuntu 22.04 (`make portable`)
+- Installer in one file (`make installer`) with a window and a terminal wizard, also to remove reco
+- Devices and networks behind the host: `--route`, `reco-share`, list in the window
+- Management of the running relay: `reco-relay list`, `status`, `rename`, `remove`, `address`, names for
+  hosts, and invites as one `reco-join://` link
+- `reco status`, `--events`, `--test`, `--peer-address`; the relay may be a host name
+- Install script, systemd service for the relay, `make dist`
+- Cookies against faked addresses, fuzzers for relay and endpoint
 
 - Project setup: C library, Linux program, Rust crates, tests and test lab
 - Command line of the tunnel program
@@ -28,6 +44,8 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions: [SemVer](https
 
 ### Changed
 
+- `reco` needs the right to create a network device and gives it up right after that
+- The test lab runs without root
 - The relay is treated as not trusted
 - `reco` takes a command instead of keys on the command line, `reco keygen` and `reco pubkey` are gone
 - `--relay`, `--identity`, `--connect` and `--allow` replace `--peer`
@@ -36,4 +54,7 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions: [SemVer](https
 
 ### Fixed
 
+- A flood of packets could keep relay and endpoint from handling signals and timers
+- A relay could replace the pair code of a host
+- A host could fill the lists of the relay
 - `.gitignore` excluded `src/core`, so the protocol library was missing in the repository

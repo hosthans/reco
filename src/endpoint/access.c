@@ -98,6 +98,7 @@ static void create_code(struct access *access, uint32_t channel, uint64_t now) {
     access->code_until = now + ACCESS_CODE_LIFETIME_MS;
     access->attempts = ACCESS_ATTEMPTS;
     log_info("code for this connection: %.3s %.3s", access->code, access->code + 3);
+    log_event("connection-code", access->code);
 }
 
 bool access_expired(struct access *access, uint32_t channel, uint64_t now) {
