@@ -19,19 +19,23 @@ else
 endif
 
 CORE_SRC := $(wildcard src/core/*.c src/core/*/*.c)
-APP_SRC  := $(wildcard src/platform/*.c src/endpoint/*.c)
+PLATFORM_SRC := $(wildcard src/platform/*.c)
+APP_SRC  := $(PLATFORM_SRC) $(wildcard src/endpoint/*.c)
+RELAY_SRC := $(wildcard src/relay/*.c)
 TEST_SRC := $(wildcard tests/unit/test_*.c)
 FUZZ_SRC := $(wildcard fuzz/fuzz_*.c)
 CORE_OBJ := $(CORE_SRC:%.c=$(BUILD)/%.o)
 APP_OBJ  := $(APP_SRC:%.c=$(BUILD)/%.o)
-APP_LIB  := $(filter-out %/main.o,$(APP_OBJ))
+RELAY_OBJ := $(RELAY_SRC:%.c=$(BUILD)/%.o)
+PLATFORM_OBJ := $(PLATFORM_SRC:%.c=$(BUILD)/%.o)
+APP_LIB  := $(filter-out %/main.o,$(APP_OBJ) $(RELAY_OBJ))
 TESTS    := $(TEST_SRC:tests/unit/%.c=$(BUILD)/%)
 FUZZERS  := $(FUZZ_SRC:fuzz/%.c=build/fuzz/%)
 
 .PHONY: all test lab-check rust check release fuzz core-check format format-check hooks clean help
 .DEFAULT_GOAL := all
 
-all: $(BUILD)/reco $(BUILD)/libreco.a $(BUILD)/libreco.so compile_commands.json ## build app and library (default)
+all: $(BUILD)/reco $(BUILD)/reco-relay $(BUILD)/libreco.a $(BUILD)/libreco.so compile_commands.json ## build app and library (default)
 
 $(BUILD)/%.o: %.c Makefile
 	@mkdir -p $(@D)
@@ -44,6 +48,9 @@ $(BUILD)/libreco.so: $(CORE_OBJ)
 	$(CC) -shared $(OPT) $(LDFLAGS) $^ $(SODIUM_LIBS) -o $@
 
 $(BUILD)/reco: $(APP_OBJ) $(BUILD)/libreco.a
+	$(CC) $(OPT) $(LDFLAGS) $^ $(SODIUM_LIBS) -o $@
+
+$(BUILD)/reco-relay: $(RELAY_OBJ) $(PLATFORM_OBJ) $(BUILD)/libreco.a
 	$(CC) $(OPT) $(LDFLAGS) $^ $(SODIUM_LIBS) -o $@
 
 $(BUILD)/test_%: $(BUILD)/tests/unit/test_%.o $(APP_LIB) $(BUILD)/libreco.a
@@ -88,8 +95,8 @@ format-check: ## check the formatting without changing files
 hooks: ## check automatically before each git commit
 	git config core.hooksPath .githooks
 
-compile_commands.json: Makefile $(CORE_SRC) $(APP_SRC) $(TEST_SRC)
-	@{ echo '['; sep=''; for f in $(CORE_SRC) $(APP_SRC) $(TEST_SRC); do \
+compile_commands.json: Makefile $(CORE_SRC) $(APP_SRC) $(RELAY_SRC) $(TEST_SRC)
+	@{ echo '['; sep=''; for f in $(CORE_SRC) $(APP_SRC) $(RELAY_SRC) $(TEST_SRC); do \
 	  case $$f in src/core/*) extra='';; *) extra='$(APPFLAGS)';; esac; \
 	  printf '%s{"directory":"%s","file":"%s","command":"$(CC) $(CFLAGS) %s -c %s"}\n' "$$sep" "$(CURDIR)" "$$f" "$$extra" "$$f"; \
 	  sep=','; done; echo ']'; } > $@
@@ -102,4 +109,4 @@ help: ## show this list
 
 .SECONDARY:
 
--include $(CORE_OBJ:.o=.d) $(APP_OBJ:.o=.d) $(TEST_SRC:%.c=$(BUILD)/%.d)
+-include $(CORE_OBJ:.o=.d) $(APP_OBJ:.o=.d) $(RELAY_OBJ:.o=.d) $(TEST_SRC:%.c=$(BUILD)/%.d)

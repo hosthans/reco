@@ -1,13 +1,12 @@
 #include "endpoint/tunnel.h"
 
+#include "platform/signals.h"
 #include "platform/udp.h"
 
 #include <errno.h>
-#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/epoll.h>
-#include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -31,18 +30,6 @@ static int udp_receive(int udp, bool answer) {
         }
         count++;
     }
-}
-
-// Turns SIGINT and SIGTERM into a file descriptor that epoll can watch.
-static int signal_open(void) {
-    sigset_t mask;
-    sigemptyset(&mask);
-    sigaddset(&mask, SIGINT);
-    sigaddset(&mask, SIGTERM);
-    if (sigprocmask(SIG_BLOCK, &mask, NULL) < 0) {
-        return -1;
-    }
-    return signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
 }
 
 static int watch(int ep, int fd) {
