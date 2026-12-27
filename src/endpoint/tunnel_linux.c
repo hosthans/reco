@@ -3,9 +3,11 @@
 #include "platform/udp.h"
 
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/epoll.h>
+#include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -28,6 +30,23 @@ static void udp_receive(int udp, bool answer) {
     }
 }
 
+// Turns SIGINT and SIGTERM into a file descriptor that epoll can watch.
+static int signal_open(void) {
+    sigset_t mask;
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGINT);
+    sigaddset(&mask, SIGTERM);
+    if (sigprocmask(SIG_BLOCK, &mask, NULL) < 0) {
+        return -1;
+    }
+    return signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
+}
+
+static int watch(int ep, int fd) {
+    struct epoll_event event = {.events = EPOLLIN, .data.fd = fd};
+    return epoll_ctl(ep, EPOLL_CTL_ADD, fd, &event);
+}
+
 int tunnel_run(const struct tunnel_config *config) {
     int udp = udp_open(config->listen_port);
     if (udp < 0) {
@@ -35,15 +54,18 @@ int tunnel_run(const struct tunnel_config *config) {
         return udp;
     }
 
-    int ep = epoll_create1(EPOLL_CLOEXEC);
-    struct epoll_event event = {.events = EPOLLIN, .data.fd = udp};
-    if (ep < 0 || epoll_ctl(ep, EPOLL_CTL_ADD, udp, &event) < 0) {
+    int result = -1;
+    int ep = -1;
+    int sig = signal_open();
+    if (sig < 0) {
+        perror("signalfd");
+        goto cleanup;
+    }
+
+    ep = epoll_create1(EPOLL_CLOEXEC);
+    if (ep < 0 || watch(ep, udp) < 0 || watch(ep, sig) < 0) {
         perror("epoll");
-        if (ep >= 0) {
-            close(ep);
-        }
-        close(udp);
-        return -1;
+        goto cleanup;
     }
 
     if (config->has_peer) {
@@ -57,12 +79,25 @@ int tunnel_run(const struct tunnel_config *config) {
             perror("epoll_wait");
             break;
         }
-        if (count == 1 && ready.data.fd == udp) {
+        if (count != 1) {
+            continue;
+        }
+        if (ready.data.fd == sig) {
+            result = 0;
+            break;
+        }
+        if (ready.data.fd == udp) {
             udp_receive(udp, !config->has_peer);
         }
     }
 
-    close(ep);
+cleanup:
+    if (ep >= 0) {
+        close(ep);
+    }
+    if (sig >= 0) {
+        close(sig);
+    }
     close(udp);
-    return -1;
+    return result;
 }

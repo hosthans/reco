@@ -5,7 +5,7 @@ Two rules: no internet before encryption, and each step ends with a test.
 | Step | Result | State |
 | --- | --- | --- |
 | 1 | UDP between two computers | in progress |
-| 2 | Packet format | |
+| 2 | Packet format | done |
 | 3 | Relay | |
 | 4 | TUN device | |
 | 5 | Encryption | |
@@ -16,7 +16,7 @@ Two rules: no internet before encryption, and each step ends with a test.
 
 - [x] `udp_open()` in `src/platform/udp_linux.c`
 - [x] `epoll` loop that receives and answers in `src/endpoint/tunnel_linux.c`
-- [ ] Leave the loop on SIGINT and SIGTERM with `signalfd`
+- [x] Leave the loop on SIGINT and SIGTERM with `signalfd`
 - [ ] Send more than one packet and count the answers
 
 Done when both sides exchange 10,000 packets in the lab and no sanitizer complains.
@@ -24,11 +24,11 @@ Done when both sides exchange 10,000 packets in the lab and no sanitizer complai
 ## 2. Packet format
 
 - [x] Specify version 0 in [protocol.md](protocol.md)
-- [ ] `src/core/wire/bytes.h`: read and write little-endian numbers
-- [ ] `src/core/wire/packet.c`: read and write the header, check every length
-- [ ] `src/core/wire/control.c`: read and write control messages
+- [x] `src/core/wire/bytes.h`: read and write little-endian numbers
+- [x] `src/core/wire/packet.c`: read and write the header, check every length
+- [x] `src/core/wire/control.c`: read and write control messages
 - [x] Tests and a fuzzer for the header
-- [ ] Tests for control messages
+- [x] Tests for control messages
 
 Done when the fuzzer runs for an hour without a crash.
 
