@@ -1,7 +1,7 @@
 # Remote Desktop through the tunnel
 
 > [!NOTE]
-> This works in the lab after the TUN step, and between real computers after the encryption step of the
+> This works in the lab after step 7, and between real computers after step 8 of the
 > [roadmap](../roadmap.md). It is not possible yet.
 
 ## Host
@@ -27,8 +27,8 @@ Connection.
 
 | RDP server | reco runs | Needs |
 | --- | --- | --- |
-| Linux computer | on that computer | steps 1 to 5 |
-| Windows computer with a Raspberry Pi in the same network | on the Pi, which forwards to Windows | steps 1 to 5, and forwarding |
+| Linux computer | on that computer | steps 1 to 7 |
+| Windows computer with a Raspberry Pi in the same network | on the Pi, which forwards to Windows | steps 1 to 7, and forwarding |
 | Windows computer alone | on Windows | the Windows version |
 
 No side needs a port forwarding. Only the relay must be reachable from the internet.

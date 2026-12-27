@@ -43,8 +43,30 @@ reco_status control_parse(const uint8_t *data, size_t len, struct control_messag
         }
         break;
     case CONTROL_CLOSED:
-        if (message.reason != CONTROL_REASON_ENDPOINT_NOT_REGISTERED &&
-            message.reason != CONTROL_REASON_PAIR_NOT_ALLOWED) {
+        if (message.reason < CONTROL_REASON_PAIR_NOT_ALLOWED ||
+            message.reason > CONTROL_REASON_ENDPOINT_FORGOTTEN) {
+            return RECO_ERR_MALFORMED;
+        }
+        break;
+    case CONTROL_CLOSE:
+        if (message.reason != 0 || message.channel == 0) {
+            return RECO_ERR_MALFORMED;
+        }
+        break;
+    case CONTROL_ALLOW:
+    case CONTROL_ALLOWED:
+    case CONTROL_REVOKE:
+        if (message.reason != 0 || message.channel != 0 || key_is_zero(message.public_key)) {
+            return RECO_ERR_MALFORMED;
+        }
+        break;
+    case CONTROL_OFFER:
+        if (message.reason != 0 || message.channel != 0 || !key_is_zero(message.public_key)) {
+            return RECO_ERR_MALFORMED;
+        }
+        break;
+    case CONTROL_SLOT:
+        if (message.reason != 0 || message.channel == 0 || !key_is_zero(message.public_key)) {
             return RECO_ERR_MALFORMED;
         }
         break;

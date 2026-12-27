@@ -32,25 +32,74 @@ static bool parse_pair(const char *text, char separator, struct in_addr *address
     return inet_pton(AF_INET, left, address) == 1 && parse_number(split + 1, min, max, number);
 }
 
+bool config_parse_relay(const char *text, struct sockaddr_in *relay) {
+    unsigned long port = 0;
+    *relay = (struct sockaddr_in){.sin_family = AF_INET};
+    if (!parse_pair(text, ':', &relay->sin_addr, 1, UINT16_MAX, &port)) {
+        return false;
+    }
+    relay->sin_port = htons((uint16_t)port);
+    return true;
+}
+
 void config_usage(void) {
-    puts("Usage: reco --address <ip/prefix> --relay <ip:port> --key <n> [options]\n"
-         "\n"
-         "  --address 10.77.0.1/24     our address inside the tunnel\n"
-         "  --relay 192.0.2.3:51820    the relay server\n"
-         "  --key 1                    our test key, 1 to 255\n"
-         "  --connect 2                test key of the host, leave out to be the host\n"
-         "  --listen 51820             UDP port, 0 = let the system choose\n"
-         "  --tun reco0                name of the virtual network device\n"
-         "  --mtu 1280                 largest packet inside the tunnel\n"
-         "  --version, --help");
+    puts(
+        "Usage: reco join <relay ip:port> <code>      on the host, once: join the relay\n"
+        "       reco host                             wait for the client\n"
+        "       reco connect <relay ip:port> <code>   on the client, first time: pair and connect\n"
+        "       reco connect                          connect again\n"
+        "       reco unpair                           remove the pairing\n"
+        "\n"
+        "  --state <directory>        where keys are stored, default ~/.config/reco\n"
+        "  --listen 0                 UDP port, 0 = let the system choose\n"
+        "  --address 10.77.0.1/24     our address inside the tunnel\n"
+        "  --tun reco0                name of the virtual network device\n"
+        "  --mtu 1280                 largest packet inside the tunnel\n"
+        "  --version, --help");
+}
+
+static enum config_result fail(const char *message, const char *detail) {
+    fprintf(stderr, "reco: %s%s%s, see --help\n", message, detail != NULL ? ": " : "",
+            detail != NULL ? detail : "");
+    return CONFIG_ERROR;
+}
+
+static enum config_result parse_command(int count, char **arguments, struct tunnel_config *config) {
+    static const char *const names[] = {"join", "host", "connect", "unpair"};
+    if (count == 0) {
+        return fail("no command", NULL);
+    }
+    size_t command = 0;
+    while (command < 4 && strcmp(arguments[0], names[command]) != 0) {
+        command++;
+    }
+    if (command == 4) {
+        return fail("unknown command", arguments[0]);
+    }
+    config->command = (enum tunnel_command)command;
+
+    bool with_code =
+        config->command == COMMAND_JOIN || (config->command == COMMAND_CONNECT && count > 1);
+    if (count != (with_code ? 3 : 1)) {
+        return fail("wrong number of arguments for", arguments[0]);
+    }
+    if (with_code) {
+        if (!config_parse_relay(arguments[1], &config->relay)) {
+            return fail("invalid relay address", arguments[1]);
+        }
+        if (!code_parse(arguments[2], &config->code)) {
+            return fail("invalid code", NULL);
+        }
+        config->has_relay = true;
+        config->has_code = true;
+    }
+    return CONFIG_OK;
 }
 
 enum config_result config_parse(int argc, char **argv, struct tunnel_config *config) {
     static const struct option options[] = {
         {"address", required_argument, NULL, 'a'},
-        {"relay", required_argument, NULL, 'r'},
-        {"key", required_argument, NULL, 'k'},
-        {"connect", required_argument, NULL, 'c'},
+        {"state", required_argument, NULL, 's'},
         {"listen", required_argument, NULL, 'l'},
         {"tun", required_argument, NULL, 't'},
         {"mtu", required_argument, NULL, 'm'},
@@ -60,10 +109,8 @@ enum config_result config_parse(int argc, char **argv, struct tunnel_config *con
     *config = (struct tunnel_config){
         .tun_name = "reco0",
         .mtu = TUNNEL_DEFAULT_MTU,
-        .listen_port = TUNNEL_DEFAULT_PORT,
     };
     bool has_address = false;
-    bool has_relay = false;
     unsigned long number = 0;
     int option;
 
@@ -76,19 +123,9 @@ enum config_result config_parse(int argc, char **argv, struct tunnel_config *con
             config->prefix = (uint8_t)number;
             has_address = ok;
             break;
-        case 'r':
-            ok = parse_pair(optarg, ':', &config->relay.sin_addr, 1, UINT16_MAX, &number);
-            config->relay.sin_family = AF_INET;
-            config->relay.sin_port = htons((uint16_t)number);
-            has_relay = ok;
-            break;
-        case 'k':
-            ok = parse_number(optarg, 1, UINT8_MAX, &number);
-            config->key = (uint8_t)number;
-            break;
-        case 'c':
-            ok = parse_number(optarg, 1, UINT8_MAX, &number);
-            config->connect = (uint8_t)number;
+        case 's':
+            ok = *optarg != '\0';
+            config->state_dir = optarg;
             break;
         case 'l':
             ok = parse_number(optarg, 0, UINT16_MAX, &number);
@@ -114,21 +151,11 @@ enum config_result config_parse(int argc, char **argv, struct tunnel_config *con
             return CONFIG_ERROR;
         }
     }
-    if (optind < argc) {
-        fprintf(stderr, "reco: unexpected argument: %s\n", argv[optind]);
-        return CONFIG_ERROR;
+    enum config_result result = parse_command(argc - optind, argv + optind, config);
+    if (result == CONFIG_OK && !has_address) {
+        const char *address = config->command == COMMAND_CONNECT ? "10.77.0.2" : "10.77.0.1";
+        inet_pton(AF_INET, address, &config->address);
+        config->prefix = 24;
     }
-    if (!has_address) {
-        fputs("reco: --address is missing, see --help\n", stderr);
-        return CONFIG_ERROR;
-    }
-    if (!has_relay) {
-        fputs("reco: --relay is missing, see --help\n", stderr);
-        return CONFIG_ERROR;
-    }
-    if (config->key == 0) {
-        fputs("reco: --key is missing, see --help\n", stderr);
-        return CONFIG_ERROR;
-    }
-    return CONFIG_OK;
+    return result;
 }

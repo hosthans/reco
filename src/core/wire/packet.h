@@ -13,6 +13,8 @@
 #define PACKET_CONTROL_SIZE 72
 #define PACKET_DATA_MIN_SIZE 32
 #define PACKET_DATA_MAX_SIZE 1452
+#define PACKET_EXCHANGE_SIZE 176
+#define PACKET_CONFIRM_SIZE 80
 
 enum packet_type {
     PACKET_REGISTER_INIT = 1,
@@ -21,6 +23,12 @@ enum packet_type {
     PACKET_TUNNEL_INIT = 4,
     PACKET_TUNNEL_REPLY = 5,
     PACKET_DATA = 6,
+    PACKET_JOIN_START = 7,
+    PACKET_JOIN_REPLY = 8,
+    PACKET_JOIN_CONFIRM = 9,
+    PACKET_PAIR_START = 10,
+    PACKET_PAIR_REPLY = 11,
+    PACKET_PAIR_CONFIRM = 12,
 };
 
 struct packet_header {

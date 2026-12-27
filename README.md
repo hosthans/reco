@@ -19,16 +19,20 @@ flowchart LR
 ```
 
 > [!WARNING]
-> reco is in early development. There is no relay and no encryption yet, so use it only in the
-> local test lab, never over the internet.
+> reco is in early development and does not forward applications yet: it sends test packets. The code has not
+> been reviewed. Use it only locally or in the test lab.
 
 ## Status
 
 | Part | State |
 | --- | --- |
 | Build, tests, Rust bindings | working |
-| UDP socket and event loop | working, sends and echoes a test packet |
-| Packet format, relay, TUN device, encryption | designed, not written |
+| UDP socket and event loop | working |
+| Packet format | working |
+| Relay | working: register, ping, open and close a channel, forward packets |
+| End-to-end encryption and encryption to the relay | working with test traffic |
+| Pairing with a code, code per connection | working |
+| TUN device | designed, not written |
 | Frontend in Rust | planned |
 
 The [roadmap](docs/roadmap.md) lists the next steps.
@@ -43,12 +47,36 @@ sudo pacman -S --needed rustup && rustup default stable   # only if cargo is mis
 make check
 ```
 
-Try the current UDP exchange in two terminals:
+Try the current state on one computer. You copy no keys, only codes. Build, then start the relay in one
+terminal:
 
 ```bash
-build/debug/reco --address 10.77.0.1/24
-build/debug/reco --address 10.77.0.2/24 --peer 127.0.0.1:51820 --listen 0
+make
+build/debug/reco-relay --state /tmp/reco/relay
 ```
+
+Once: let the relay invite a host, join it and pair the client.
+
+```bash
+build/debug/reco-relay invite --state /tmp/reco/relay           # shows an invite code
+build/debug/reco join 127.0.0.1:51820 CODE --state /tmp/reco/host
+build/debug/reco host --state /tmp/reco/host                    # keeps running, shows a pair code
+build/debug/reco connect 127.0.0.1:51820 PAIR_CODE --state /tmp/reco/client   # in a third terminal
+```
+
+The client sends 10,000 encrypted test packets through the relay and ends.
+
+Every later connection: the host keeps running, you start the client again.
+
+```bash
+build/debug/reco connect --state /tmp/reco/client
+```
+
+The host then shows `code for this connection: 123 456`. Type these 6 digits into the terminal of the client
+and press Enter. `reco unpair` removes the pairing.
+
+Between real computers, leave out `--state`: each one stores its keys in `~/.config/reco`. `RECO_LOG=debug`
+shows every packet.
 
 | Command | Purpose |
 | --- | --- |
@@ -65,8 +93,10 @@ include/reco/      public C API, the contract between C and Rust
 src/
   core/            protocol library: no sockets, no clock, no operating system
     wire/          bytes and packets on the wire
-  platform/        UDP socket and TUN device, one file per operating system
+    crypto/        handshake and encrypted sessions
+  platform/        UDP socket, TUN device, signals and log, one file per operating system
   endpoint/        the program that runs on client and host
+  relay/           the program that runs on the relay server
 rust/
   reco-sys/        raw bindings, generated from include/reco/reco.h
   reco/            safe Rust API, the base for the frontend
@@ -76,8 +106,6 @@ tests/
 fuzz/              fuzzers for the packet parser
 docs/              design, guides and development rules
 ```
-
-The relay will live in `src/relay/` and use the same `core` and `platform` code.
 
 ## Documentation
 

@@ -54,6 +54,9 @@ static void test_valid(void) {
     CHECK(parse(CONTROL_PONG, 0, 0, NO_KEY) == RECO_OK);
     CHECK(parse(CONTROL_OPEN, 0, 0, 0) == RECO_OK);
     CHECK(parse(CONTROL_OPENED, 0, 1, 0) == RECO_OK);
+    CHECK(parse(CONTROL_CLOSE, 0, 1, 0) == RECO_OK);
+    CHECK(parse(CONTROL_CLOSED, CONTROL_REASON_CLOSED_BY_PEER, 1, 0) == RECO_OK);
+    CHECK(parse(CONTROL_CLOSED, CONTROL_REASON_ENDPOINT_FORGOTTEN, 1, 0) == RECO_OK);
     CHECK(parse(CONTROL_CLOSED, CONTROL_REASON_PAIR_NOT_ALLOWED, 0, 0) == RECO_OK);
     CHECK(parse(CONTROL_CLOSED, CONTROL_REASON_ENDPOINT_NOT_REGISTERED, 1, 0) == RECO_OK);
 }
@@ -77,7 +80,14 @@ static void test_wrong_size(void) {
 
 static void test_wrong_kind_and_reserved(void) {
     CHECK(parse(0, 0, 0, NO_KEY) == RECO_ERR_MALFORMED);
-    CHECK(parse(6, 0, 0, NO_KEY) == RECO_ERR_MALFORMED);
+    CHECK(parse(12, 0, 0, NO_KEY) == RECO_ERR_MALFORMED);
+    CHECK(parse(CONTROL_ALLOW, 0, 0, 8) == RECO_OK);
+    CHECK(parse(CONTROL_ALLOW, 0, 0, NO_KEY) == RECO_ERR_MALFORMED);
+    CHECK(parse(CONTROL_REVOKE, 0, 5, 8) == RECO_ERR_MALFORMED);
+    CHECK(parse(CONTROL_OFFER, 0, 0, NO_KEY) == RECO_OK);
+    CHECK(parse(CONTROL_OFFER, 0, 0, 8) == RECO_ERR_MALFORMED);
+    CHECK(parse(CONTROL_SLOT, 0, 5, NO_KEY) == RECO_OK);
+    CHECK(parse(CONTROL_SLOT, 0, 0, NO_KEY) == RECO_ERR_MALFORMED);
 
     for (size_t offset = 2; offset <= 3; offset++) {
         uint8_t data[CONTROL_SIZE] = {[0] = CONTROL_PING};
@@ -104,7 +114,9 @@ static void test_unused_fields(void) {
 static void test_wrong_values(void) {
     CHECK(parse(CONTROL_OPENED, 0, 0, 0) == RECO_ERR_MALFORMED);
     CHECK(parse(CONTROL_CLOSED, CONTROL_REASON_NONE, 0, 0) == RECO_ERR_MALFORMED);
-    CHECK(parse(CONTROL_CLOSED, 3, 0, 0) == RECO_ERR_MALFORMED);
+    CHECK(parse(CONTROL_CLOSED, 5, 0, 0) == RECO_ERR_MALFORMED);
+    CHECK(parse(CONTROL_CLOSE, 0, 0, 0) == RECO_ERR_MALFORMED);
+    CHECK(parse(CONTROL_CLOSE, 1, 1, 0) == RECO_ERR_MALFORMED);
 }
 
 int main(void) {

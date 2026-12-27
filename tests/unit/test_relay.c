@@ -1,218 +1,192 @@
+#include "world.h"
+
 #include "core/wire/control.h"
-#include "core/wire/packet.h"
-#include "reco/reco.h"
-#include "relay/relay.h"
-#include "test.h"
+#include "relay/store.h"
 
+#include <errno.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
-static void test_forwarding(void) {
-    struct relay relay = {0};
-    struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(1000)};
-    struct sockaddr_in b = {.sin_family = AF_INET, .sin_port = htons(2000)};
-    struct sockaddr_in stranger = {.sin_family = AF_INET, .sin_port = htons(3000)};
-    uint8_t client_key[RELAY_KEY_SIZE] = {1};
-    uint8_t host_key[RELAY_KEY_SIZE] = {2};
-
-    struct relay_endpoint *client = relay_register(&relay, client_key, &a, 1);
-    struct relay_endpoint *host = relay_register(&relay, host_key, &b, 2);
-    struct relay_channel *channel = relay_open_channel(&relay, client, host);
-    CHECK(channel != NULL);
-    if (channel == NULL) {
-        return;
-    }
-
-    uint8_t packet[PACKET_DATA_MIN_SIZE] = {0};
-    struct packet_header header = {.type = PACKET_DATA, .channel = channel->id};
-    CHECK(packet_write_header(&header, packet, sizeof packet) == RECO_OK);
-
-    struct relay_output out = {0};
-    CHECK(relay_handle(&relay, packet, sizeof packet, &a, &out) == 1); // client to host
-    CHECK(out.to.sin_port == b.sin_port);
-    CHECK(out.len == sizeof packet);
-    CHECK(memcmp(out.data, packet, sizeof packet) == 0);
-
-    CHECK(relay_handle(&relay, packet, sizeof packet, &b, &out) == 1); // host to client
-    CHECK(out.to.sin_port == a.sin_port);
-
-    CHECK(relay_handle(&relay, packet, sizeof packet, &stranger, &out) == 0);
-    CHECK(relay_handle(&relay, packet, sizeof packet - 1, &a, &out) == 0); // too short
-
-    header.channel = channel->id == UINT32_MAX ? 1 : channel->id + 1; // unknown channel
-    CHECK(packet_write_header(&header, packet, sizeof packet) == RECO_OK);
-    CHECK(relay_handle(&relay, packet, sizeof packet, &a, &out) == 0);
+static struct world registered_world(void) {
+    struct world world = make_world(CLIENT_SEED, 0);
+    world.client.client = false;
+    run(&world, 1000);
+    CHECK(world.client.state == ENDPOINT_REGISTERED);
+    CHECK(world.host.state == ENDPOINT_REGISTERED);
+    return world;
 }
 
-static void test_register_init(void) {
-    struct relay relay = {0};
-    struct sockaddr_in from = {.sin_family = AF_INET, .sin_port = htons(1000)};
-
-    // without encryption: header, then the public key at offset 32 of the body
-    uint8_t packet[PACKET_INIT_SIZE] = {0};
-    struct packet_header header = {.type = PACKET_REGISTER_INIT, .key_id = 0x1234};
-    CHECK(packet_write_header(&header, packet, sizeof packet) == RECO_OK);
-    uint8_t *key = packet + PACKET_HEADER_SIZE + 32;
-    memset(key, 5, RELAY_KEY_SIZE);
-
-    struct relay_output out = {0};
-    CHECK(relay_handle(&relay, packet, sizeof packet, &from, &out) == 1);
-    CHECK(out.to.sin_port == from.sin_port);
-    CHECK(out.len == PACKET_REPLY_SIZE);
-
-    struct packet_header reply;
-    CHECK(packet_parse(out.data, out.len, &reply) == RECO_OK);
-    CHECK(reply.type == PACKET_REGISTER_REPLY);
-    CHECK(reply.key_id == 0x1234);
-
-    struct relay_endpoint *endpoint = relay_find(&relay, key);
-    CHECK(endpoint != NULL);
-    CHECK(relay_find_address(&relay, &from, 0x1234) == endpoint);
-
-    // wrong size: dropped
-    CHECK(relay_handle(&relay, packet, sizeof packet - 1, &from, &out) == 0);
-
-    // full table: no reply
-    for (int i = 1; i < RELAY_MAX_ENDPOINTS; i++) {
-        memset(key, 5 + i, RELAY_KEY_SIZE);
-        CHECK(relay_handle(&relay, packet, sizeof packet, &from, &out) == 1);
-    }
-    memset(key, 5 + RELAY_MAX_ENDPOINTS, RELAY_KEY_SIZE);
-    CHECK(relay_handle(&relay, packet, sizeof packet, &from, &out) == 0);
+static size_t send_message(struct world *world, struct endpoint *from,
+                           const struct sockaddr_in *source, const struct control_message *message,
+                           struct relay_output *out) {
+    uint8_t plain[CONTROL_SIZE];
+    uint8_t packet[PACKET_CONTROL_SIZE];
+    size_t len = 0;
+    CHECK(control_write(message, plain, sizeof plain) == RECO_OK);
+    CHECK(session_seal(&from->hop, plain, sizeof plain, packet, sizeof packet, &len) == RECO_OK);
+    return relay_handle(&world->relay, packet, len, source, world->now, out);
 }
 
-// builds a control packet without encryption: header, message, empty tag
-static void make_control(uint8_t *packet, uint16_t key_id, const struct control_message *message) {
-    struct packet_header header = {.type = PACKET_CONTROL, .key_id = key_id};
-    memset(packet, 0, PACKET_CONTROL_SIZE);
-    CHECK(packet_write_header(&header, packet, PACKET_CONTROL_SIZE) == RECO_OK);
-    CHECK(control_write(message, packet + PACKET_HEADER_SIZE, CONTROL_SIZE) == RECO_OK);
-}
-
-static struct control_message read_control(const struct relay_output *out, uint16_t key_id) {
-    struct packet_header header = {0};
+static struct control_message read_message(struct endpoint *to, const struct relay_output *out) {
+    uint8_t plain[CONTROL_SIZE] = {0};
+    size_t len = 0;
     struct control_message message = {0};
-    CHECK(out->len == PACKET_CONTROL_SIZE);
-    CHECK(packet_parse(out->data, out->len, &header) == RECO_OK);
-    CHECK(header.type == PACKET_CONTROL);
-    CHECK(header.key_id == key_id);
-    CHECK(control_parse(out->data + PACKET_HEADER_SIZE, CONTROL_SIZE, &message) == RECO_OK);
+    CHECK(session_open(&to->hop, out->data, out->len, plain, sizeof plain, &len) == RECO_OK);
+    CHECK(control_parse(plain, len, &message) == RECO_OK);
     return message;
 }
 
-static void test_control_messages(void) {
-    struct relay relay = {0};
-    struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(1000)};
-    struct sockaddr_in b = {.sin_family = AF_INET, .sin_port = htons(2000)};
-    uint8_t client_key[RELAY_KEY_SIZE] = {1};
-    uint8_t host_key[RELAY_KEY_SIZE] = {2};
-    uint8_t packet[PACKET_CONTROL_SIZE];
-    struct relay_output out[RELAY_MAX_OUTPUTS] = {0};
+static struct control_message about(uint8_t kind, const struct endpoint *other) {
+    struct control_message message = {.kind = kind};
+    memcpy(message.public_key, other->identity.public_key, RELAY_KEY_SIZE);
+    return message;
+}
 
-    CHECK(relay_register(&relay, client_key, &a, 11) != NULL);
+static void test_only_members_register(void) {
+    struct world world = make_world(CLIENT_SEED, 0);
+    memset(world.relay.members, 0, sizeof world.relay.members);
+    run(&world, 15000);
+    CHECK(world.host.state == ENDPOINT_REGISTERING);
+    CHECK(relay_find(&world.relay, world.host.identity.public_key) == NULL);
+}
 
-    // ping
+static void test_address_moves_only_with_new_packets(void) {
+    struct world world = registered_world();
+    struct relay_output out[RELAY_MAX_OUTPUTS];
+    struct relay_endpoint *known = relay_find(&world.relay, world.client.identity.public_key);
+    struct sockaddr_in moved = address(50);
     struct control_message ping = {.kind = CONTROL_PING};
-    make_control(packet, 11, &ping);
-    CHECK(relay_handle(&relay, packet, sizeof packet, &a, out) == 1);
-    CHECK(out[0].to.sin_port == a.sin_port);
-    CHECK(read_control(&out[0], 11).kind == CONTROL_PONG);
-    CHECK(relay_handle(&relay, packet, sizeof packet, &b, out) == 0); // unknown sender
 
-    // open while the host is not registered
-    struct control_message open = {.kind = CONTROL_OPEN};
-    memcpy(open.public_key, host_key, RELAY_KEY_SIZE);
-    make_control(packet, 11, &open);
-    CHECK(relay_handle(&relay, packet, sizeof packet, &a, out) == 1);
-    struct control_message closed = read_control(&out[0], 11);
-    CHECK(closed.kind == CONTROL_CLOSED);
-    CHECK(closed.reason == CONTROL_REASON_ENDPOINT_NOT_REGISTERED);
-    CHECK(closed.channel == 0);
-    CHECK(memcmp(closed.public_key, host_key, RELAY_KEY_SIZE) == 0);
+    CHECK(send_message(&world, &world.client, &moved, &ping, out) == 1);
+    CHECK(out[0].to.sin_port == moved.sin_port);
+    CHECK(known->address.sin_port == moved.sin_port);
+    CHECK(read_message(&world.client, &out[0]).kind == CONTROL_PONG);
 
-    // open with a registered host: Opened to both sides
-    CHECK(relay_register(&relay, host_key, &b, 22) != NULL);
-    CHECK(relay_handle(&relay, packet, sizeof packet, &a, out) == 2);
-    CHECK(out[0].to.sin_port == a.sin_port);
-    CHECK(out[1].to.sin_port == b.sin_port);
-    struct control_message to_client = read_control(&out[0], 11);
-    struct control_message to_host = read_control(&out[1], 22);
-    CHECK(to_client.kind == CONTROL_OPENED && to_host.kind == CONTROL_OPENED);
-    CHECK(to_client.channel != 0 && to_client.channel == to_host.channel);
-    CHECK(memcmp(to_client.public_key, host_key, RELAY_KEY_SIZE) == 0);
-    CHECK(memcmp(to_host.public_key, client_key, RELAY_KEY_SIZE) == 0);
+    struct session copy = world.client.hop;
+    CHECK(send_message(&world, &world.client, &world.client_address, &ping, out) == 1);
+    world.client.hop = copy;
+    CHECK(send_message(&world, &world.client, &moved, &ping, out) == 0);
+    CHECK(known->address.sin_port == world.client_address.sin_port);
+}
 
-    // open again: same channel
-    CHECK(relay_handle(&relay, packet, sizeof packet, &a, out) == 2);
-    CHECK(read_control(&out[0], 11).channel == to_client.channel);
+static void test_open_needs_an_allowed_pair_and_a_host(void) {
+    struct world world = registered_world();
+    struct relay_output out[RELAY_MAX_OUTPUTS];
+    struct control_message open = about(CONTROL_OPEN, &world.host);
+
+    memset(world.relay.pairs, 0, sizeof world.relay.pairs);
+    CHECK(send_message(&world, &world.client, &world.client_address, &open, out) == 1);
+    CHECK(read_message(&world.client, &out[0]).reason == CONTROL_REASON_PAIR_NOT_ALLOWED);
+
+    CHECK(relay_allow_pair(&world.relay, world.host.identity.public_key,
+                           world.client.identity.public_key));
+    CHECK(send_message(&world, &world.client, &world.client_address, &open, out) == 1);
+    CHECK(read_message(&world.client, &out[0]).reason == CONTROL_REASON_PAIR_NOT_ALLOWED);
+    CHECK(relay_allow_pair(&world.relay, world.client.identity.public_key,
+                           world.host.identity.public_key));
+    CHECK(send_message(&world, &world.client, &world.client_address, &open, out) == 2);
+    struct control_message opened = read_message(&world.client, &out[0]);
+    struct control_message told = read_message(&world.host, &out[1]);
+    CHECK(opened.kind == CONTROL_OPENED && told.kind == CONTROL_OPENED);
+    CHECK(opened.channel != 0 && opened.channel == told.channel);
+    CHECK(memcmp(opened.public_key, world.host.identity.public_key, RELAY_KEY_SIZE) == 0);
+    CHECK(memcmp(told.public_key, world.client.identity.public_key, RELAY_KEY_SIZE) == 0);
+
+    uint8_t data[PACKET_DATA_MIN_SIZE] = {0};
+    struct packet_header header = {.type = PACKET_DATA, .channel = opened.channel};
+    CHECK(packet_write_header(&header, data, sizeof data) == RECO_OK);
+    struct sockaddr_in stranger = address(60);
+    CHECK(relay_handle(&world.relay, data, sizeof data, &world.client_address, world.now, out) ==
+          1);
+    CHECK(out[0].to.sin_port == world.host_address.sin_port);
+    CHECK(memcmp(out[0].data, data, sizeof data) == 0);
+    CHECK(relay_handle(&world.relay, data, sizeof data, &stranger, world.now, out) == 0);
+
+    struct control_message close_message = about(CONTROL_CLOSE, &world.client);
+    close_message.channel = opened.channel;
+    CHECK(send_message(&world, &world.host, &world.host_address, &close_message, out) == 2);
+    CHECK(relay_find_channel(&world.relay, opened.channel) == NULL);
+    CHECK(read_message(&world.client, &out[1]).reason == CONTROL_REASON_CLOSED_BY_PEER);
+
+    memset(relay_find(&world.relay, world.host.identity.public_key), 0,
+           sizeof(struct relay_endpoint));
+    CHECK(send_message(&world, &world.client, &world.client_address, &open, out) == 1);
+    CHECK(read_message(&world.client, &out[0]).reason == CONTROL_REASON_ENDPOINT_NOT_REGISTERED);
+}
+
+static void test_limit_for_register_inits(void) {
+    struct world world = make_world(CLIENT_SEED, 0);
+    struct relay_output out[RELAY_MAX_OUTPUTS];
+    struct endpoint_output sent;
+    unsigned answered = 0;
+    for (int i = 0; i < 3 * RELAY_INITS_PER_SOURCE; i++) {
+        world.host.state = ENDPOINT_REGISTERING;
+        world.host.retry_at = 0;
+        CHECK(endpoint_tick(&world.host, 1000, &sent) == 1);
+        answered += (unsigned)relay_handle(&world.relay, sent.data, sent.len, &world.host_address,
+                                           1000, out);
+    }
+    CHECK(answered == RELAY_INITS_PER_SOURCE);
+    world.host.retry_at = 0;
+    CHECK(endpoint_tick(&world.host, 2500, &sent) == 1);
+    CHECK(relay_handle(&world.relay, sent.data, sent.len, &world.host_address, 2500, out) == 1);
+}
+
+static void test_old_keys_are_deleted(void) {
+    struct world world = registered_world();
+    struct relay_output out[RELAY_MAX_CHANNELS];
+    struct relay_endpoint *known = relay_find(&world.relay, world.client.identity.public_key);
+    known->last_seen = world.now + RELAY_KEY_LIFETIME_MS;
+    CHECK(relay_expire(&world.relay, world.now + RELAY_KEY_LIFETIME_MS, out) == 0);
+    CHECK(!known->current.active);
+    CHECK(!known->reachable);
+}
+
+static int load(struct relay *relay, const char *path, const char *content) {
+    FILE *file = fopen(path, "w");
+    CHECK(file != NULL);
+    fputs(content, file);
+    fclose(file);
+    CHECK(chmod(path, 0600) == 0);
+    memset(relay, 0, sizeof *relay);
+    return store_load(relay, path);
+}
+
+#define A "0101010101010101010101010101010101010101010101010101010101010101"
+#define B "0202020202020202020202020202020202020202020202020202020202020202"
+
+static void test_list_file(void) {
+    static struct relay relay;
+    char path[] = "/tmp/reco-list-XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    close(fd);
+
+    CHECK(load(&relay, path, "# comment\n\nclient " A "\nhost " B "\npair " A " " B "\n") == 0);
+    uint8_t a[RELAY_KEY_SIZE], b[RELAY_KEY_SIZE];
+    memset(a, 1, sizeof a);
+    memset(b, 2, sizeof b);
+    CHECK(relay_pair_allowed(&relay, a, b));
+    CHECK(!relay_pair_allowed(&relay, b, a));
+    CHECK(load(&relay, path, "host " A " extra\n") == -EINVAL);
+    CHECK(load(&relay, path, "host 01\n") == -EINVAL);
+    CHECK(load(&relay, path, "pair " A "\n") == -EINVAL);
+    CHECK(load(&relay, path, "friend " A "\n") == -EINVAL);
+    CHECK(chmod(path, 0622) == 0);
+    CHECK(store_load(&relay, path) == -EPERM);
+    unlink(path);
+    CHECK(store_load(&relay, path) == -ENOENT);
 }
 
 int main(void) {
-    struct relay relay = {0};
-    struct sockaddr_in first = {.sin_family = AF_INET, .sin_port = htons(1000)};
-    struct sockaddr_in second = {.sin_family = AF_INET, .sin_port = htons(2000)};
-    uint8_t key[RELAY_KEY_SIZE];
-
-    // empty relay
-    memset(key, 1, sizeof key);
-    CHECK(relay_find(&relay, key) == NULL);
-
-    // new entry
-    struct relay_endpoint *endpoint = relay_register(&relay, key, &first, 7);
-    CHECK(endpoint != NULL);
-    CHECK(relay_find(&relay, key) == endpoint);
-
-    // same key again: same entry, new values
-    CHECK(relay_register(&relay, key, &second, 8) == endpoint);
-    CHECK(endpoint->address.sin_port == htons(2000));
-    CHECK(endpoint->key_id == 8);
-
-    // fill the remaining entries
-    for (int i = 2; i <= RELAY_MAX_ENDPOINTS; i++) {
-        memset(key, i, sizeof key);
-        CHECK(relay_register(&relay, key, &first, 1) != NULL);
-    }
-
-    // full table: unknown key is rejected, known key can still be updated
-    memset(key, RELAY_MAX_ENDPOINTS + 1, sizeof key);
-    CHECK(relay_register(&relay, key, &first, 1) == NULL);
-    memset(key, 1, sizeof key);
-    CHECK(relay_register(&relay, key, &first, 9) == endpoint);
-
-    // find by address
-    CHECK(relay_find_address(&relay, &first, 9) == endpoint);
-    CHECK(relay_find_address(&relay, &second, 9) == NULL); // wrong port
-    CHECK(relay_find_address(&relay, &first, 99) == NULL); // wrong key id
-
-    // channels
-    CHECK(reco_init() == RECO_OK); // needed for random numbers
-    CHECK(relay_find_channel(&relay, 0) == NULL);
-
-    memset(key, 2, sizeof key);
-    struct relay_endpoint *host = relay_find(&relay, key);
-    struct relay_channel *channel = relay_open_channel(&relay, endpoint, host);
-    CHECK(channel != NULL);
-    if (channel == NULL) {
-        return TEST_RESULT();
-    }
-    CHECK(channel->id != 0);
-    CHECK(channel->client == endpoint);
-    CHECK(channel->host == host);
-    CHECK(relay_find_channel(&relay, channel->id) == channel);
-    CHECK(relay_open_channel(&relay, endpoint, host) == channel); // one channel per pair
-
-    // fill the remaining channels with other pairs
-    for (int i = 1; i < RELAY_MAX_CHANNELS; i++) {
-        struct relay_channel *other = relay_open_channel(&relay, host, &relay.endpoints[i]);
-        CHECK(other != NULL && other != channel);
-    }
-
-    // full table: new pair is rejected, existing pair is still found
-    CHECK(relay_open_channel(&relay, &relay.endpoints[2], &relay.endpoints[3]) == NULL);
-    CHECK(relay_open_channel(&relay, endpoint, host) == channel);
-
-    test_forwarding();
-    test_register_init();
-    test_control_messages();
-
+    CHECK(reco_init() == RECO_OK);
+    test_only_members_register();
+    test_address_moves_only_with_new_packets();
+    test_open_needs_an_allowed_pair_and_a_host();
+    test_limit_for_register_inits();
+    test_old_keys_are_deleted();
+    test_list_file();
     return TEST_RESULT();
 }

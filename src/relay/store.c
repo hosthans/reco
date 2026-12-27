@@ -1,0 +1,132 @@
+#include "relay/store.h"
+
+#include "platform/state.h"
+
+#include <errno.h>
+#include <sodium.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#define LINE_SIZE 256
+#define HEX_SIZE (2 * RELAY_KEY_SIZE)
+#define LIST_SIZE ((RELAY_MAX_MEMBERS + 2 * RELAY_MAX_PAIRS) * (HEX_SIZE + 8) + 1)
+#define INVITE_SIZE 64
+
+static bool parse_key(const char *text, uint8_t *key) {
+    size_t len = 0;
+    return text != NULL && strlen(text) == HEX_SIZE &&
+           sodium_hex2bin(key, RELAY_KEY_SIZE, text, HEX_SIZE, NULL, &len, NULL) == 0 &&
+           len == RELAY_KEY_SIZE;
+}
+
+static bool load_line(struct relay *relay, char *line) {
+    char *rest = NULL;
+    const char *word = strtok_r(line, " \t\n", &rest);
+    if (word == NULL || word[0] == '#') {
+        return true;
+    }
+    uint8_t first[RELAY_KEY_SIZE];
+    uint8_t second[RELAY_KEY_SIZE];
+    bool ok = false;
+    bool host = strcmp(word, "host") == 0;
+    if (host || strcmp(word, "client") == 0) {
+        ok = parse_key(strtok_r(NULL, " \t\n", &rest), first) &&
+             relay_add_member(relay, first, host);
+    } else if (strcmp(word, "pair") == 0) {
+        ok = parse_key(strtok_r(NULL, " \t\n", &rest), first) &&
+             parse_key(strtok_r(NULL, " \t\n", &rest), second) &&
+             relay_allow_pair(relay, first, second);
+    }
+    return ok && strtok_r(NULL, " \t\n", &rest) == NULL;
+}
+
+int store_load(struct relay *relay, const char *path) {
+    FILE *file = fopen(path, "re");
+    if (file == NULL) {
+        return -errno;
+    }
+    struct stat info;
+    int result = 0;
+    if (fstat(fileno(file), &info) < 0 || !S_ISREG(info.st_mode)) {
+        result = -EINVAL;
+    } else if ((info.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
+        result = -EPERM;
+    }
+    char line[LINE_SIZE];
+    while (result == 0 && fgets(line, sizeof line, file) != NULL) {
+        if ((strchr(line, '\n') == NULL && !feof(file)) || !load_line(relay, line)) {
+            result = -EINVAL;
+        }
+    }
+    fclose(file);
+    return result;
+}
+
+static void append_key(char *text, size_t *len, const char *word, const uint8_t *key) {
+    char hex[HEX_SIZE + 1];
+    sodium_bin2hex(hex, sizeof hex, key, RELAY_KEY_SIZE);
+    int written = snprintf(text + *len, LIST_SIZE - *len, "%s%s", word, hex);
+    if (written > 0) {
+        *len += (size_t)written;
+    }
+}
+
+int store_save(const struct relay *relay, const char *path) {
+    static char text[LIST_SIZE];
+    size_t len = 0;
+    text[0] = '\0';
+    for (size_t i = 0; i < RELAY_MAX_MEMBERS; i++) {
+        const struct relay_member *member = &relay->members[i];
+        if (member->used) {
+            append_key(text, &len, member->host ? "host " : "client ", member->public_key);
+            text[len++] = '\n';
+            text[len] = '\0';
+        }
+    }
+    for (size_t i = 0; i < RELAY_MAX_PAIRS; i++) {
+        const struct relay_pair *pair = &relay->pairs[i];
+        if (pair->used) {
+            append_key(text, &len, "pair ", pair->client);
+            append_key(text, &len, " ", pair->host);
+            text[len++] = '\n';
+            text[len] = '\0';
+        }
+    }
+    return state_write(path, text);
+}
+
+int store_write_invite(const char *path, const struct code *code, uint64_t until_wall_ms) {
+    char text[CODE_TEXT_SIZE];
+    char content[INVITE_SIZE];
+    if (!code_format(code, text)) {
+        return -EINVAL;
+    }
+    snprintf(content, sizeof content, "%s %llu\n", text, (unsigned long long)until_wall_ms);
+    int result = state_write(path, content);
+    sodium_memzero(content, sizeof content);
+    sodium_memzero(text, sizeof text);
+    return result;
+}
+
+int store_read_invite(const char *path, struct code *code, uint64_t *until_wall_ms) {
+    char content[INVITE_SIZE];
+    int result = state_read(path, content, sizeof content);
+    if (result != 0) {
+        return result;
+    }
+    char *space = strchr(content, ' ');
+    result = -EINVAL;
+    if (space != NULL) {
+        *space = '\0';
+        char *end = NULL;
+        unsigned long long until = strtoull(space + 1, &end, 10);
+        if (end != space + 1 && *end == '\n' && code_parse(content, code)) {
+            *until_wall_ms = until;
+            result = 0;
+        }
+    }
+    sodium_memzero(content, sizeof content);
+    return result;
+}

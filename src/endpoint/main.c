@@ -11,6 +11,12 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+    reco_status status = reco_init();
+    if (status != RECO_OK) {
+        fprintf(stderr, "reco: %s\n", reco_status_text(status));
+        return 1;
+    }
+
     struct tunnel_config config;
     switch (config_parse(argc, argv, &config)) {
     case CONFIG_OK:
@@ -22,10 +28,5 @@ int main(int argc, char **argv) {
         return 2;
     }
 
-    reco_status status = reco_init();
-    if (status != RECO_OK) {
-        fprintf(stderr, "reco: %s\n", reco_status_text(status));
-        return 1;
-    }
     return tunnel_run(&config) < 0 ? 1 : 0;
 }

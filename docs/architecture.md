@@ -8,6 +8,7 @@ connection between the computers. All traffic passes a relay server.
 - Neither endpoint learns the network address of the other.
 - Neither endpoint needs a public address or a port forwarding. Both call the relay.
 - The relay forwards packets but cannot read or change them.
+- The relay is not trusted. Even a taken over relay cannot act as an endpoint.
 
 There is no fallback to a direct connection. If the relay is unreachable, the tunnel is down.
 
@@ -22,7 +23,8 @@ There is no fallback to a direct connection. If the relay is unreachable, the tu
 Client and host run the same program, the **endpoint**. Once the tunnel is up, both can send at any time.
 
 Endpoints identify each other by **public key, not by address**. They must know each other's key: without
-it, the relay could pretend to be the other side. Keys are exchanged once, outside of reco.
+it, the relay could pretend to be the other side. They get it once by [pairing](protocol.md#pairing): the user
+passes a short code from one computer to the other, and no key is copied by hand.
 
 ## The way of a packet
 
@@ -61,7 +63,7 @@ flowchart TB
     RS --> SYS["rust/reco-sys"]
     SYS --> API["include/reco/reco.h"]
     EP["src/endpoint"] --> API
-    RL["src/relay (planned)"] --> API
+    RL["src/relay"] --> API
     EP --> P["src/platform"]
     RL --> P
     API --> CORE["src/core"]
@@ -70,12 +72,12 @@ flowchart TB
 | Component | Responsibility | Must not |
 | --- | --- | --- |
 | `src/core` | packets, handshakes, sessions, encryption | use sockets, files, clocks or global state |
-| `src/platform` | UDP socket and TUN device of one operating system | know the protocol |
-| `src/endpoint` | command line, event loop, connects TUN and UDP | contain cryptography |
-| `src/relay` | registered endpoints, channels, forwarding | hold keys of the end-to-end tunnel |
+| `src/platform` | UDP socket, TUN device, signals, log and key files of one operating system | know the protocol |
+| `src/endpoint` | command line, event loop, connects TUN and UDP; `handler.c` decides what a packet means | contain cryptography, `handler.c` also no sockets |
+| `src/relay` | registered endpoints, channels, forwarding; `relay.c` without sockets | hold keys of the end-to-end tunnel |
 | `rust/` | safe API and later the frontend | implement the protocol a second time |
 
-`src/core/wire` holds the packets, `src/core/crypto` will hold handshake and sessions. Includes start at `src`,
+`src/core/wire` holds the packets, `src/core/crypto` holds handshake and sessions and will hold pairing. Includes start at `src`,
 such as `#include "core/wire/packet.h"`.
 
 Files that depend on an operating system end in its name, such as `udp_linux.c`. A Windows version adds
@@ -88,6 +90,8 @@ Files that depend on an operating system end in its name, such as `udp_linux.c`.
 | Always use the relay | endpoints stay unknown to each other, works behind any NAT |
 | End-to-end encryption between endpoints | a compromised relay cannot read the traffic |
 | Tunnel IP packets (TUN), not a single port | RDP uses TCP and UDP on port 3389, both work without extra code |
+| Relay is not trusted | a server can be taken over |
+| Pairing with a code (CPace) | no key to copy, and the relay cannot get in between |
 | UDP as transport | TCP inside TCP gets very slow after packet loss, because both layers repeat data |
 | No own retransmission | TCP inside the tunnel already does that |
 | MTU of 1280 inside the tunnel | see below |

@@ -70,7 +70,17 @@ static void test_wrong_size(void) {
 
 static void test_wrong_fields(void) {
     CHECK(parse(0, 0, 1, 0, 64) == RECO_ERR_MALFORMED);
-    CHECK(parse(7, 0, 1, 0, 64) == RECO_ERR_MALFORMED);
+    CHECK(parse(13, 0, 1, 0, 64) == RECO_ERR_MALFORMED);
+    for (uint8_t type = PACKET_JOIN_START; type <= PACKET_PAIR_CONFIRM; type++) {
+        size_t size = type == PACKET_JOIN_CONFIRM || type == PACKET_PAIR_CONFIRM
+                          ? PACKET_CONFIRM_SIZE
+                          : PACKET_EXCHANGE_SIZE;
+        CHECK(parse(type, 0, 1, 0, size) == RECO_OK);
+        CHECK(parse(type, 0, 0, 0, size) == RECO_ERR_MALFORMED);
+        CHECK(parse(type, 0, 1, 1, size) == RECO_ERR_MALFORMED);
+        CHECK(parse(type, 0, 1, 0, size - 1) == RECO_ERR_MALFORMED);
+        CHECK(parse(type, 0, 1, 0, size + 1) == RECO_ERR_MALFORMED);
+    }
     CHECK(parse(PACKET_DATA, 1, 1, 0, 64) == RECO_ERR_MALFORMED);
 
     CHECK(parse(PACKET_REGISTER_INIT, 0, 1, 0, 120) == RECO_ERR_MALFORMED);

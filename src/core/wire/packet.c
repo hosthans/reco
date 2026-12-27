@@ -44,6 +44,20 @@ reco_status packet_parse(const uint8_t *data, size_t len, struct packet_header *
             return RECO_ERR_MALFORMED;
         }
         break;
+    case PACKET_JOIN_START:
+    case PACKET_JOIN_REPLY:
+    case PACKET_PAIR_START:
+    case PACKET_PAIR_REPLY:
+        if (len != PACKET_EXCHANGE_SIZE || header.channel == 0 || header.counter != 0) {
+            return RECO_ERR_MALFORMED;
+        }
+        break;
+    case PACKET_JOIN_CONFIRM:
+    case PACKET_PAIR_CONFIRM:
+        if (len != PACKET_CONFIRM_SIZE || header.channel == 0 || header.counter != 0) {
+            return RECO_ERR_MALFORMED;
+        }
+        break;
     default:
         return RECO_ERR_MALFORMED;
     }
