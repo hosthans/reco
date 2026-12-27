@@ -11,7 +11,10 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-static void udp_receive(int udp, bool answer) {
+#define PING_COUNT 10000
+
+static int udp_receive(int udp, bool answer) {
+    int count = 0;
     unsigned char buf[2048];
     for (;;) {
         struct sockaddr_in from;
@@ -21,12 +24,12 @@ static void udp_receive(int udp, bool answer) {
             if (errno != EAGAIN) {
                 perror("recvfrom");
             }
-            return;
+            return count;
         }
-        printf("received %zd bytes\n", n);
         if (answer) {
             sendto(udp, buf, (size_t)n, 0, (struct sockaddr *)&from, from_len);
         }
+        count++;
     }
 }
 
@@ -45,6 +48,12 @@ static int signal_open(void) {
 static int watch(int ep, int fd) {
     struct epoll_event event = {.events = EPOLLIN, .data.fd = fd};
     return epoll_ctl(ep, EPOLL_CTL_ADD, fd, &event);
+}
+
+static void send_hello(int udp, const struct tunnel_config *config) {
+    if (config->has_peer) {
+        sendto(udp, "hello", 5, 0, (const struct sockaddr *)&config->peer, sizeof config->peer);
+    }
 }
 
 int tunnel_run(const struct tunnel_config *config) {
@@ -68,15 +77,20 @@ int tunnel_run(const struct tunnel_config *config) {
         goto cleanup;
     }
 
-    if (config->has_peer) {
-        sendto(udp, "hello", 5, 0, (const struct sockaddr *)&config->peer, sizeof config->peer);
-    }
+    send_hello(udp, config);
+
+    int total = 0;
+    int timeout = config->has_peer ? 1000 : -1;
 
     for (;;) {
         struct epoll_event ready;
-        int count = epoll_wait(ep, &ready, 1, -1);
+        int count = epoll_wait(ep, &ready, 1, timeout);
         if (count < 0 && errno != EINTR) {
             perror("epoll_wait");
+            break;
+        }
+        if (count == 0) {
+            fprintf(stderr, "reco: no answer, got %d of %d\n", total, PING_COUNT);
             break;
         }
         if (count != 1) {
@@ -87,7 +101,16 @@ int tunnel_run(const struct tunnel_config *config) {
             break;
         }
         if (ready.data.fd == udp) {
-            udp_receive(udp, !config->has_peer);
+            total += udp_receive(udp, !config->has_peer);
+            if (config->has_peer) {
+                if (total < PING_COUNT) {
+                    send_hello(udp, config);
+                } else {
+                    printf("%d answers received\n", total);
+                    result = 0;
+                    break;
+                }
+            }
         }
     }
 
