@@ -19,6 +19,9 @@ struct relay {
     struct relay_endpoint endpoints[RELAY_MAX_ENDPOINTS];
 };
 
-struct relay_endpoint relay_find(struct relay *relay, const uint8_t *public_key);
+struct relay_endpoint *relay_find(struct relay *relay, const uint8_t *public_key);
+
+struct relay_endpoint *relay_register(struct relay *relay, const uint8_t *public_key,
+                                      const struct sockaddr_in *address, uint16_t key_id);
 
 #endif
