@@ -1,3 +1,4 @@
+#include "platform/log.h"
 #include "platform/signals.h"
 #include "platform/udp.h"
 #include "reco/reco.h"
@@ -15,13 +16,20 @@
 
 static void handle_packet(struct relay *relay, int udp, const uint8_t *data, size_t len,
                           const struct sockaddr_in *from) {
+    char text[LOG_ADDRESS_SIZE];
+    log_debug("in  %zu bytes, type %u from %s", len, len > 0 ? data[0] : 0u,
+              log_address(from, text));
+
     struct relay_output out[RELAY_MAX_OUTPUTS];
     size_t count = relay_handle(relay, data, len, from, out);
     for (size_t i = 0; i < count; i++) {
         if (sendto(udp, out[i].data, out[i].len, 0, (const struct sockaddr *)&out[i].to,
                    sizeof out[i].to) < 0) {
-            perror("sendto");
+            log_error("sendto %s: %s", log_address(&out[i].to, text), strerror(errno));
+            continue;
         }
+        log_debug("out %zu bytes, type %u to %s", out[i].len, out[i].data[0],
+                  log_address(&out[i].to, text));
     }
 }
 
@@ -34,7 +42,7 @@ static void udp_receive(struct relay *relay, int udp) {
         ssize_t n = recvfrom(udp, buf, sizeof buf, 0, (struct sockaddr *)&from, &from_len);
         if (n < 0) {
             if (errno != EAGAIN) {
-                perror("recvfrom");
+                log_error("recvfrom: %s", strerror(errno));
             }
             return;
         }
@@ -50,7 +58,7 @@ static int watch(int ep, int fd) {
 static int relay_run(void) {
     int udp = udp_open(RELAY_PORT);
     if (udp < 0) {
-        fprintf(stderr, "reco-relay: UDP socket: %s\n", strerror(-udp));
+        log_error("UDP socket: %s", strerror(-udp));
         return -1;
     }
 
@@ -58,29 +66,31 @@ static int relay_run(void) {
     int ep = -1;
     int sig = signal_open();
     if (sig < 0) {
-        perror("signalfd");
+        log_error("signalfd: %s", strerror(errno));
         goto cleanup;
     }
 
     ep = epoll_create1(EPOLL_CLOEXEC);
     if (ep < 0 || watch(ep, udp) < 0 || watch(ep, sig) < 0) {
-        perror("epoll");
+        log_error("epoll: %s", strerror(errno));
         goto cleanup;
     }
 
     struct relay relay = {0};
+    log_info("relay listening on UDP port %d", RELAY_PORT);
 
     for (;;) {
         struct epoll_event ready;
         int count = epoll_wait(ep, &ready, 1, -1);
         if (count < 0 && errno != EINTR) {
-            perror("epoll_wait");
+            log_error("epoll_wait: %s", strerror(errno));
             break;
         }
         if (count != 1) {
             continue;
         }
         if (ready.data.fd == sig) {
+            log_info("signal received, stopping");
             result = 0;
             break;
         }
@@ -103,7 +113,7 @@ cleanup:
 int main(void) {
     reco_status status = reco_init();
     if (status != RECO_OK) {
-        fprintf(stderr, "reco-relay: %s\n", reco_status_text(status));
+        log_error("%s", reco_status_text(status));
         return 1;
     }
     return relay_run() < 0 ? 1 : 0;

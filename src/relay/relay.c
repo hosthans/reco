@@ -1,6 +1,7 @@
 #include "relay.h"
 #include "core/wire/control.h"
 #include "core/wire/packet.h"
+#include "platform/log.h"
 #include "reco/reco.h"
 #include <netinet/in.h>
 #include <sodium.h>
@@ -113,18 +114,25 @@ static bool write_control(struct relay_output *out, const struct relay_endpoint 
 size_t relay_handle(struct relay *relay, const uint8_t *data, size_t len,
                     const struct sockaddr_in *from, struct relay_output *out) {
     struct packet_header header;
+    char sender_text[LOG_ADDRESS_SIZE];
+    log_address(from, sender_text);
 
     if (packet_parse(data, len, &header) != RECO_OK) {
+        log_debug("drop from %s: malformed packet of %zu bytes", sender_text, len);
         return 0;
     }
 
     // registration
     if (header.type == PACKET_REGISTER_INIT) {
         const uint8_t *public_key = data + PACKET_HEADER_SIZE + 32;
+        bool known = relay_find(relay, public_key) != NULL;
         if (relay_register(relay, public_key, from, header.key_id) == NULL) {
-            // no new registrations possible (full table)
+            log_warn("register from %s rejected: endpoint table is full", sender_text);
             return 0;
         }
+        // only the start of the public key, to tell endpoints apart
+        log_info("endpoint %02x%02x%02x%02x %s at %s", public_key[0], public_key[1], public_key[2],
+                 public_key[3], known ? "registered again" : "registered", sender_text);
 
         struct packet_header reply = {.type = PACKET_REGISTER_REPLY, .key_id = header.key_id};
         memset(out->data, 0, PACKET_REPLY_SIZE);
@@ -139,15 +147,18 @@ size_t relay_handle(struct relay *relay, const uint8_t *data, size_t len,
     if (header.type == PACKET_CONTROL) {
         struct relay_endpoint *sender = relay_find_address(relay, from, header.key_id);
         if (sender == NULL) {
+            log_debug("drop from %s: control packet from unregistered endpoint", sender_text);
             return 0;
         }
 
         struct control_message message;
         if (control_parse(data + PACKET_HEADER_SIZE, CONTROL_SIZE, &message) != RECO_OK) {
+            log_debug("drop from %s: malformed control message", sender_text);
             return 0;
         }
 
         if (message.kind == CONTROL_PING) {
+            log_debug("ping from %s", sender_text);
             struct control_message pong = {.kind = CONTROL_PONG};
             return write_control(out, sender, &pong) ? 1 : 0;
         }
@@ -155,6 +166,7 @@ size_t relay_handle(struct relay *relay, const uint8_t *data, size_t len,
         if (message.kind == CONTROL_OPEN) {
             struct relay_endpoint *host = relay_find(relay, message.public_key);
             if (host == NULL) {
+                log_info("open from %s: host is not registered", sender_text);
                 struct control_message closed = {.kind = CONTROL_CLOSED,
                                                  .reason = CONTROL_REASON_ENDPOINT_NOT_REGISTERED};
                 memcpy(closed.public_key, message.public_key, RELAY_KEY_SIZE);
@@ -163,7 +175,8 @@ size_t relay_handle(struct relay *relay, const uint8_t *data, size_t len,
 
             struct relay_channel *channel = relay_open_channel(relay, sender, host);
             if (channel == NULL) {
-                return 0; // channel table full
+                log_warn("open from %s rejected: channel table is full", sender_text);
+                return 0;
             }
 
             struct control_message opened = {.kind = CONTROL_OPENED, .channel = channel->id};
@@ -179,19 +192,25 @@ size_t relay_handle(struct relay *relay, const uint8_t *data, size_t len,
             if (!write_control(&out[1], host, &opened)) {
                 return 0;
             }
+            char host_text[LOG_ADDRESS_SIZE];
+            log_info("channel %08x ready: client %s, host %s", channel->id, sender_text,
+                     log_address(&host->address, host_text));
             return 2;
         }
 
+        log_debug("drop from %s: unexpected control kind %u", sender_text, message.kind);
         return 0;
     }
 
     if (header.type != PACKET_TUNNEL_INIT && header.type != PACKET_TUNNEL_REPLY &&
         header.type != PACKET_DATA) {
+        log_debug("drop from %s: unexpected type %u", sender_text, header.type);
         return 0;
     }
 
     struct relay_channel *channel = relay_find_channel(relay, header.channel);
     if (channel == NULL) {
+        log_debug("drop from %s: unknown channel %08x", sender_text, header.channel);
         return 0;
     }
 
@@ -201,6 +220,7 @@ size_t relay_handle(struct relay *relay, const uint8_t *data, size_t len,
     } else if (same_address(from, &channel->host->address)) {
         target = channel->client;
     } else {
+        log_debug("drop from %s: not part of channel %08x", sender_text, channel->id);
         return 0;
     }
 
