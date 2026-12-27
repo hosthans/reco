@@ -2,6 +2,7 @@
 #include "platform/signals.h"
 #include "platform/udp.h"
 #include "reco/reco.h"
+#include "relay/relay.h"
 
 #include <errno.h>
 #include <netinet/in.h>
