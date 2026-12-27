@@ -1,3 +1,4 @@
+#include "reco/reco.h"
 #include "relay/relay.h"
 #include "test.h"
 
@@ -34,6 +35,38 @@ int main(void) {
     CHECK(relay_register(&relay, key, &first, 1) == NULL);
     memset(key, 1, sizeof key);
     CHECK(relay_register(&relay, key, &first, 9) == endpoint);
+
+    // find by address
+    CHECK(relay_find_address(&relay, &first, 9) == endpoint);
+    CHECK(relay_find_address(&relay, &second, 9) == NULL); // wrong port
+    CHECK(relay_find_address(&relay, &first, 99) == NULL); // wrong key id
+
+    // channels
+    CHECK(reco_init() == RECO_OK); // needed for random numbers
+    CHECK(relay_find_channel(&relay, 0) == NULL);
+
+    memset(key, 2, sizeof key);
+    struct relay_endpoint *host = relay_find(&relay, key);
+    struct relay_channel *channel = relay_open_channel(&relay, endpoint, host);
+    CHECK(channel != NULL);
+    if (channel == NULL) {
+        return TEST_RESULT();
+    }
+    CHECK(channel->id != 0);
+    CHECK(channel->client == endpoint);
+    CHECK(channel->host == host);
+    CHECK(relay_find_channel(&relay, channel->id) == channel);
+    CHECK(relay_open_channel(&relay, endpoint, host) == channel); // one channel per pair
+
+    // fill the remaining channels with other pairs
+    for (int i = 1; i < RELAY_MAX_CHANNELS; i++) {
+        struct relay_channel *other = relay_open_channel(&relay, host, &relay.endpoints[i]);
+        CHECK(other != NULL && other != channel);
+    }
+
+    // full table: new pair is rejected, existing pair is still found
+    CHECK(relay_open_channel(&relay, &relay.endpoints[2], &relay.endpoints[3]) == NULL);
+    CHECK(relay_open_channel(&relay, endpoint, host) == channel);
 
     return TEST_RESULT();
 }
