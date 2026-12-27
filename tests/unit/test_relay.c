@@ -1,3 +1,4 @@
+#include "core/wire/control.h"
 #include "core/wire/packet.h"
 #include "reco/reco.h"
 #include "relay/relay.h"
@@ -79,6 +80,72 @@ static void test_register_init(void) {
     CHECK(relay_handle(&relay, packet, sizeof packet, &from, &out) == 0);
 }
 
+// builds a control packet without encryption: header, message, empty tag
+static void make_control(uint8_t *packet, uint16_t key_id, const struct control_message *message) {
+    struct packet_header header = {.type = PACKET_CONTROL, .key_id = key_id};
+    memset(packet, 0, PACKET_CONTROL_SIZE);
+    CHECK(packet_write_header(&header, packet, PACKET_CONTROL_SIZE) == RECO_OK);
+    CHECK(control_write(message, packet + PACKET_HEADER_SIZE, CONTROL_SIZE) == RECO_OK);
+}
+
+static struct control_message read_control(const struct relay_output *out, uint16_t key_id) {
+    struct packet_header header = {0};
+    struct control_message message = {0};
+    CHECK(out->len == PACKET_CONTROL_SIZE);
+    CHECK(packet_parse(out->data, out->len, &header) == RECO_OK);
+    CHECK(header.type == PACKET_CONTROL);
+    CHECK(header.key_id == key_id);
+    CHECK(control_parse(out->data + PACKET_HEADER_SIZE, CONTROL_SIZE, &message) == RECO_OK);
+    return message;
+}
+
+static void test_control_messages(void) {
+    struct relay relay = {0};
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(1000)};
+    struct sockaddr_in b = {.sin_family = AF_INET, .sin_port = htons(2000)};
+    uint8_t client_key[RELAY_KEY_SIZE] = {1};
+    uint8_t host_key[RELAY_KEY_SIZE] = {2};
+    uint8_t packet[PACKET_CONTROL_SIZE];
+    struct relay_output out[RELAY_MAX_OUTPUTS] = {0};
+
+    CHECK(relay_register(&relay, client_key, &a, 11) != NULL);
+
+    // ping
+    struct control_message ping = {.kind = CONTROL_PING};
+    make_control(packet, 11, &ping);
+    CHECK(relay_handle(&relay, packet, sizeof packet, &a, out) == 1);
+    CHECK(out[0].to.sin_port == a.sin_port);
+    CHECK(read_control(&out[0], 11).kind == CONTROL_PONG);
+    CHECK(relay_handle(&relay, packet, sizeof packet, &b, out) == 0); // unknown sender
+
+    // open while the host is not registered
+    struct control_message open = {.kind = CONTROL_OPEN};
+    memcpy(open.public_key, host_key, RELAY_KEY_SIZE);
+    make_control(packet, 11, &open);
+    CHECK(relay_handle(&relay, packet, sizeof packet, &a, out) == 1);
+    struct control_message closed = read_control(&out[0], 11);
+    CHECK(closed.kind == CONTROL_CLOSED);
+    CHECK(closed.reason == CONTROL_REASON_ENDPOINT_NOT_REGISTERED);
+    CHECK(closed.channel == 0);
+    CHECK(memcmp(closed.public_key, host_key, RELAY_KEY_SIZE) == 0);
+
+    // open with a registered host: Opened to both sides
+    CHECK(relay_register(&relay, host_key, &b, 22) != NULL);
+    CHECK(relay_handle(&relay, packet, sizeof packet, &a, out) == 2);
+    CHECK(out[0].to.sin_port == a.sin_port);
+    CHECK(out[1].to.sin_port == b.sin_port);
+    struct control_message to_client = read_control(&out[0], 11);
+    struct control_message to_host = read_control(&out[1], 22);
+    CHECK(to_client.kind == CONTROL_OPENED && to_host.kind == CONTROL_OPENED);
+    CHECK(to_client.channel != 0 && to_client.channel == to_host.channel);
+    CHECK(memcmp(to_client.public_key, host_key, RELAY_KEY_SIZE) == 0);
+    CHECK(memcmp(to_host.public_key, client_key, RELAY_KEY_SIZE) == 0);
+
+    // open again: same channel
+    CHECK(relay_handle(&relay, packet, sizeof packet, &a, out) == 2);
+    CHECK(read_control(&out[0], 11).channel == to_client.channel);
+}
+
 int main(void) {
     struct relay relay = {0};
     struct sockaddr_in first = {.sin_family = AF_INET, .sin_port = htons(1000)};
@@ -145,6 +212,7 @@ int main(void) {
 
     test_forwarding();
     test_register_init();
+    test_control_messages();
 
     return TEST_RESULT();
 }

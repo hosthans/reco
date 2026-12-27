@@ -9,6 +9,7 @@
 #define RELAY_KEY_SIZE 32
 #define RELAY_MAX_ENDPOINTS 16
 #define RELAY_MAX_CHANNELS 16
+#define RELAY_MAX_OUTPUTS 2
 
 struct relay_endpoint {
     bool used;

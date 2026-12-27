@@ -15,12 +15,13 @@
 
 static void handle_packet(struct relay *relay, int udp, const uint8_t *data, size_t len,
                           const struct sockaddr_in *from) {
-    struct relay_output out;
-    if (relay_handle(relay, data, len, from, &out) != 1) {
-        return;
-    }
-    if (sendto(udp, out.data, out.len, 0, (const struct sockaddr *)&out.to, sizeof out.to) < 0) {
-        perror("sendto");
+    struct relay_output out[RELAY_MAX_OUTPUTS];
+    size_t count = relay_handle(relay, data, len, from, out);
+    for (size_t i = 0; i < count; i++) {
+        if (sendto(udp, out[i].data, out[i].len, 0, (const struct sockaddr *)&out[i].to,
+                   sizeof out[i].to) < 0) {
+            perror("sendto");
+        }
     }
 }
 

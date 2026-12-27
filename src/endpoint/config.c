@@ -33,10 +33,12 @@ static bool parse_pair(const char *text, char separator, struct in_addr *address
 }
 
 void config_usage(void) {
-    puts("Usage: reco --address <ip/prefix> [options]\n"
+    puts("Usage: reco --address <ip/prefix> --relay <ip:port> --key <n> [options]\n"
          "\n"
          "  --address 10.77.0.1/24     our address inside the tunnel\n"
-         "  --peer 192.0.2.1:51820     the other computer, leave out to wait for it\n"
+         "  --relay 192.0.2.3:51820    the relay server\n"
+         "  --key 1                    our test key, 1 to 255\n"
+         "  --connect 2                test key of the host, leave out to be the host\n"
          "  --listen 51820             UDP port, 0 = let the system choose\n"
          "  --tun reco0                name of the virtual network device\n"
          "  --mtu 1280                 largest packet inside the tunnel\n"
@@ -46,7 +48,9 @@ void config_usage(void) {
 enum config_result config_parse(int argc, char **argv, struct tunnel_config *config) {
     static const struct option options[] = {
         {"address", required_argument, NULL, 'a'},
-        {"peer", required_argument, NULL, 'p'},
+        {"relay", required_argument, NULL, 'r'},
+        {"key", required_argument, NULL, 'k'},
+        {"connect", required_argument, NULL, 'c'},
         {"listen", required_argument, NULL, 'l'},
         {"tun", required_argument, NULL, 't'},
         {"mtu", required_argument, NULL, 'm'},
@@ -59,6 +63,7 @@ enum config_result config_parse(int argc, char **argv, struct tunnel_config *con
         .listen_port = TUNNEL_DEFAULT_PORT,
     };
     bool has_address = false;
+    bool has_relay = false;
     unsigned long number = 0;
     int option;
 
@@ -71,11 +76,19 @@ enum config_result config_parse(int argc, char **argv, struct tunnel_config *con
             config->prefix = (uint8_t)number;
             has_address = ok;
             break;
-        case 'p':
-            ok = parse_pair(optarg, ':', &config->peer.sin_addr, 1, UINT16_MAX, &number);
-            config->peer.sin_family = AF_INET;
-            config->peer.sin_port = htons((uint16_t)number);
-            config->has_peer = ok;
+        case 'r':
+            ok = parse_pair(optarg, ':', &config->relay.sin_addr, 1, UINT16_MAX, &number);
+            config->relay.sin_family = AF_INET;
+            config->relay.sin_port = htons((uint16_t)number);
+            has_relay = ok;
+            break;
+        case 'k':
+            ok = parse_number(optarg, 1, UINT8_MAX, &number);
+            config->key = (uint8_t)number;
+            break;
+        case 'c':
+            ok = parse_number(optarg, 1, UINT8_MAX, &number);
+            config->connect = (uint8_t)number;
             break;
         case 'l':
             ok = parse_number(optarg, 0, UINT16_MAX, &number);
@@ -107,6 +120,14 @@ enum config_result config_parse(int argc, char **argv, struct tunnel_config *con
     }
     if (!has_address) {
         fputs("reco: --address is missing, see --help\n", stderr);
+        return CONFIG_ERROR;
+    }
+    if (!has_relay) {
+        fputs("reco: --relay is missing, see --help\n", stderr);
+        return CONFIG_ERROR;
+    }
+    if (config->key == 0) {
+        fputs("reco: --key is missing, see --help\n", stderr);
         return CONFIG_ERROR;
     }
     return CONFIG_OK;

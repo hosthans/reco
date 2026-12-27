@@ -15,8 +15,9 @@ struct tunnel_config {
     uint8_t prefix;
     uint16_t mtu;
     uint16_t listen_port;
-    bool has_peer;
-    struct sockaddr_in peer;
+    struct sockaddr_in relay;
+    uint8_t key;     // test key, replaced by a real key with encryption
+    uint8_t connect; // test key of the host, 0 = we are the host
 };
 
 enum config_result { CONFIG_OK, CONFIG_HELP, CONFIG_ERROR };

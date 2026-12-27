@@ -38,8 +38,8 @@ static int watch(int ep, int fd) {
 }
 
 static void send_hello(int udp, const struct tunnel_config *config) {
-    if (config->has_peer) {
-        sendto(udp, "hello", 5, 0, (const struct sockaddr *)&config->peer, sizeof config->peer);
+    if (config->connect != 0) {
+        sendto(udp, "hello", 5, 0, (const struct sockaddr *)&config->relay, sizeof config->relay);
     }
 }
 
@@ -67,7 +67,7 @@ int tunnel_run(const struct tunnel_config *config) {
     send_hello(udp, config);
 
     int total = 0;
-    int timeout = config->has_peer ? 1000 : -1;
+    int timeout = config->connect != 0 ? 1000 : -1;
 
     for (;;) {
         struct epoll_event ready;
@@ -88,8 +88,8 @@ int tunnel_run(const struct tunnel_config *config) {
             break;
         }
         if (ready.data.fd == udp) {
-            total += udp_receive(udp, !config->has_peer);
-            if (config->has_peer) {
+            total += udp_receive(udp, config->connect == 0);
+            if (config->connect != 0) {
                 if (total < PING_COUNT) {
                     send_hello(udp, config);
                 } else {

@@ -152,6 +152,36 @@ size_t relay_handle(struct relay *relay, const uint8_t *data, size_t len,
             return write_control(out, sender, &pong) ? 1 : 0;
         }
 
+        if (message.kind == CONTROL_OPEN) {
+            struct relay_endpoint *host = relay_find(relay, message.public_key);
+            if (host == NULL) {
+                struct control_message closed = {.kind = CONTROL_CLOSED,
+                                                 .reason = CONTROL_REASON_ENDPOINT_NOT_REGISTERED};
+                memcpy(closed.public_key, message.public_key, RELAY_KEY_SIZE);
+                return write_control(out, sender, &closed) ? 1 : 0;
+            }
+
+            struct relay_channel *channel = relay_open_channel(relay, sender, host);
+            if (channel == NULL) {
+                return 0; // channel table full
+            }
+
+            struct control_message opened = {.kind = CONTROL_OPENED, .channel = channel->id};
+
+            // to the client: key of the host
+            memcpy(opened.public_key, host->public_key, RELAY_KEY_SIZE);
+            if (!write_control(&out[0], sender, &opened)) {
+                return 0;
+            }
+
+            // to the host: key of the client
+            memcpy(opened.public_key, sender->public_key, RELAY_KEY_SIZE);
+            if (!write_control(&out[1], host, &opened)) {
+                return 0;
+            }
+            return 2;
+        }
+
         return 0;
     }
 
