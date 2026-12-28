@@ -41,3 +41,7 @@ bool signal_read(int fd) {
     char byte;
     return read(fd, &byte, 1) == 1;
 }
+
+void signal_close(int fd) {
+    close(fd);
+}

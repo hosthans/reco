@@ -6,6 +6,9 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions: [SemVer](https
 
 ### Added
 
+- Windows: host and client with a service, Wintun, sharing and an installer
+- Releases hold installers for Linux, macOS and Windows
+- The Linux installer also installs what the window needs
 - macOS: host and client with network device `utun`, sharing with `reco-share`, installer package (`make pkg`)
 
 ## 0.1.0 - 2026-12-27

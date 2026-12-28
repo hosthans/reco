@@ -27,6 +27,10 @@ static void raise_privileges(void) {
     (void)ignored;
 }
 
+void tun_close(int fd) {
+    close(fd);
+}
+
 int tun_lower_privileges(void) {
     return getuid() != 0 && seteuid(getuid()) < 0 ? -errno : 0;
 }

@@ -20,3 +20,7 @@ bool signal_read(int fd) {
     struct signalfd_siginfo info;
     return read(fd, &info, sizeof info) == (ssize_t)sizeof info;
 }
+
+void signal_close(int fd) {
+    close(fd);
+}

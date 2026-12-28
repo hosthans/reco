@@ -9,4 +9,6 @@ default-run = "reco-gui"
 
 [dependencies]
 eframe = "0.34"
+
+[target.'cfg(unix)'.dependencies]
 libc = "0.2.192"

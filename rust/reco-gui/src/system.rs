@@ -1,5 +1,10 @@
 /// Bytes the network device has received and sent.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+pub fn traffic(_device: &str) -> Option<(u64, u64)> {
+    None
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn traffic(device: &str) -> Option<(u64, u64)> {
     let read = |name: &str| {
         let path = format!("/sys/class/net/{device}/statistics/{name}");
@@ -61,7 +66,13 @@ fn tunnel_bytes((received, sent): (u64, u64), packets: (u64, u64)) -> (u64, u64)
     )
 }
 
-#[cfg(not(target_os = "macos"))]
+/// `reco-share` leaves this file next to the programs.
+#[cfg(windows)]
+pub fn forwarding_is_on() -> bool {
+    std::env::current_exe().is_ok_and(|exe| exe.with_file_name("sharing").exists())
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn forwarding_is_on() -> bool {
     std::fs::read_to_string("/proc/sys/net/ipv4/ip_forward").is_ok_and(|value| value.trim() == "1")
 }
@@ -92,6 +103,7 @@ mod tests {
         assert_eq!(tunnel_bytes((0, 0), (0, 0)), (0, 0));
     }
 
+    #[cfg(unix)]
     #[test]
     fn only_existing_devices_have_traffic() {
         let loopback = if cfg!(target_os = "macos") {

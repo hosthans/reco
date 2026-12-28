@@ -22,6 +22,8 @@ ssize_t tun_read(int fd, uint8_t *packet, size_t cap);
 
 ssize_t tun_write(int fd, const uint8_t *packet, size_t len);
 
+void tun_close(int fd);
+
 int tun_lower_privileges(void);
 
 int tun_drop_privileges(void);

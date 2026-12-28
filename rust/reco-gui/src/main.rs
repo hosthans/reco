@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use std::{ffi::OsString, path::Path, path::PathBuf, sync::Arc};
 
 use eframe::egui::{self, RichText};
@@ -7,7 +9,7 @@ use reco_gui::widgets::{
 };
 use reco_gui::{
     link, networks,
-    process::{Process, RelayState, Stored, Wake, bin_dir, stored},
+    process::{Process, RelayState, Stored, Wake, bin_dir, program_exists, stored},
     system::{forwarding_is_on, traffic},
 };
 
@@ -36,7 +38,9 @@ struct App {
 }
 
 fn data_dir() -> PathBuf {
-    let home = std::env::var_os("HOME").unwrap_or_else(|| "/tmp".into());
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .unwrap_or_else(|| "/tmp".into());
     PathBuf::from(home).join(".config/reco-gui")
 }
 
@@ -124,7 +128,7 @@ fn status_panel(
                 } else {
                     details.push_str(&format!("  |  address {other_address}"));
                     let device = state.device.as_deref().unwrap_or("reco0");
-                    if let Some((received, sent)) = traffic(device) {
+                    if let Some((received, sent)) = state.traffic.or_else(|| traffic(device)) {
                         details.push_str(&format!(
                             "  |  received {}, sent {}",
                             megabytes(received),
@@ -336,7 +340,9 @@ impl App {
             if !self.host_networks.is_empty() && !forwarding_is_on() {
                 ui.colored_label(
                     YELLOW,
-                    if cfg!(target_os = "macos") {
+                    if cfg!(windows) {
+                        "Sharing is off. Run once as administrator:  reco-share on"
+                    } else if cfg!(target_os = "macos") {
                         "Forwarding is off. Run once:  sudo reco-share on"
                     } else {
                         "Forwarding is off. Run once:  sudo systemctl enable --now reco-share"
@@ -581,7 +587,7 @@ fn network_hint(ui: &mut egui::Ui, process: &Process) {
             title(
                 ui,
                 "No permission for the network device",
-                if cfg!(target_os = "macos") {
+                if cfg!(any(target_os = "macos", windows)) {
                     "Install reco with its installer, or switch on test mode below."
                 } else {
                     "Install reco with packaging/install.sh, or switch on test mode below."
@@ -598,7 +604,7 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
-    if !bin_dir().join("reco").is_file() {
+    if !program_exists(&bin_dir(), "reco") {
         eprintln!(
             "reco-gui: {} has no program `reco`, run `make` first",
             bin_dir().display()

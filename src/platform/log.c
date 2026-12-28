@@ -42,7 +42,11 @@ void log_write(enum log_level level, const char *format, ...) {
     struct timespec now = {0};
     struct tm local = {0};
     clock_gettime(CLOCK_REALTIME, &now);
+#ifdef _WIN32
+    localtime_s(&local, &now.tv_sec);
+#else
     localtime_r(&now.tv_sec, &local);
+#endif
     char time_text[16];
     strftime(time_text, sizeof time_text, "%H:%M:%S", &local);
 

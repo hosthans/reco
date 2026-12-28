@@ -7,4 +7,6 @@ int signal_open(void);
 
 bool signal_read(int fd);
 
+void signal_close(int fd);
+
 #endif

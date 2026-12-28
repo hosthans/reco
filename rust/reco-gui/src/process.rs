@@ -16,6 +16,20 @@ const LOG_LINES: usize = 500;
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
+/// A command for one of our programs. On Windows without a console window of its own.
+fn command(path: &std::path::Path) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(path);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    command
+}
+
+pub fn program_exists(dir: &std::path::Path, program: &str) -> bool {
+    dir.join(format!("{program}{}", std::env::consts::EXE_SUFFIX))
+        .is_file()
+}
+
 pub fn bin_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("RECO_BIN_DIR") {
         return dir.into();
@@ -23,7 +37,7 @@ pub fn bin_dir() -> PathBuf {
     let installed = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(PathBuf::from))
-        .filter(|dir| dir.join("reco").is_file());
+        .filter(|dir| program_exists(dir, "reco"));
     installed.unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../build/debug").into())
 }
 
@@ -48,6 +62,8 @@ pub struct State {
     pub relay: RelayState,
     pub no_network_device: bool,
     pub device: Option<String>,
+    /// Bytes received and sent, where the system does not count them for us.
+    pub traffic: Option<(u64, u64)>,
 }
 
 impl State {
@@ -67,6 +83,11 @@ impl State {
             "paired" | "rejected" => self.approve = None,
             "fingerprint" => self.fingerprint = value_of(),
             "device" => self.device = value_of(),
+            "traffic" => {
+                self.traffic = value
+                    .split_once(' ')
+                    .and_then(|(received, sent)| Some((received.parse().ok()?, sent.parse().ok()?)))
+            }
             "code-needed" => self.code_needed = true,
             "relay-state" => {
                 self.relay = match value {
@@ -158,7 +179,7 @@ impl Process {
         }
         self.state = State::default();
         let path = bin_dir().join(program);
-        let spawned = Command::new(&path)
+        let spawned = command(&path)
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -235,6 +256,14 @@ impl Process {
         }
     }
 
+    #[cfg(windows)]
+    pub fn stop(&mut self) {
+        if self.running() {
+            self.send_line("stop");
+        }
+    }
+
+    #[cfg(unix)]
     pub fn stop(&mut self) {
         if let Some(child) = self.child.as_mut()
             && matches!(child.try_wait(), Ok(None))
@@ -271,7 +300,7 @@ pub struct Stored {
 
 pub fn stored(state_dir: &std::path::Path) -> Stored {
     let mut stored = Stored::default();
-    let output = Command::new(bin_dir().join("reco"))
+    let output = command(&bin_dir().join("reco"))
         .args(["status", "--events", "--state"])
         .arg(state_dir)
         .output();

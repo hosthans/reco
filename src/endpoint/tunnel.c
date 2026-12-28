@@ -8,24 +8,22 @@
 #include "platform/state.h"
 #include "platform/tun.h"
 #include "platform/udp.h"
+#include "platform/wait.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
 #include <limits.h>
-#include <poll.h>
 #include <sodium.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 static void send_to_relay(int udp, const struct endpoint *endpoint,
                           const struct endpoint_output *out) {
     char text[LOG_ADDRESS_SIZE];
     log_address(&endpoint->relay, text);
-    if (sendto(udp, out->data, out->len, 0, (const struct sockaddr *)&endpoint->relay,
-               sizeof endpoint->relay) < 0) {
-        log_error("sendto %s: %s", text, strerror(errno));
+    int sent = udp_send(udp, out->data, out->len, &endpoint->relay);
+    if (sent != 0) {
+        log_error("sendto %s: %s", text, strerror(-sent));
         return;
     }
     log_debug("out %zu bytes, type %u to %s", out->len, out->data[0], text);
@@ -38,11 +36,10 @@ static void udp_receive(int udp, int tun, struct endpoint *endpoint) {
     uint8_t buf[2048];
     for (int i = 0; i < RECEIVE_BATCH; i++) {
         struct sockaddr_in from;
-        socklen_t from_len = sizeof from;
-        ssize_t n = recvfrom(udp, buf, sizeof buf, 0, (struct sockaddr *)&from, &from_len);
+        ssize_t n = udp_receive_from(udp, buf, sizeof buf, &from);
         if (n < 0) {
-            if (errno != EAGAIN) {
-                log_error("recvfrom: %s", strerror(errno));
+            if (n != -EAGAIN) {
+                log_error("recvfrom: %s", strerror((int)-n));
             }
             return;
         }
@@ -77,8 +74,6 @@ static void tun_receive(int udp, int tun, struct endpoint *endpoint) {
     }
 }
 
-enum source { SOURCE_UDP, SOURCE_SIGNAL, SOURCE_TUN, SOURCE_INPUT, SOURCE_COUNT };
-
 static int wait_time(const struct endpoint *endpoint) {
     uint64_t next = endpoint_next_tick(endpoint);
     uint64_t now = clock_now_ms();
@@ -97,7 +92,7 @@ struct line {
     bool too_long;
 };
 
-static void enter_line(int udp, struct endpoint *endpoint, struct line *line) {
+static bool enter_line(int udp, struct endpoint *endpoint, struct line *line) {
     char digits[sizeof line->text];
     size_t count = 0;
     for (size_t i = 0; i < line->len; i++) {
@@ -106,6 +101,9 @@ static void enter_line(int udp, struct endpoint *endpoint, struct line *line) {
         }
     }
     digits[count] = '\0';
+    if (!line->too_long && strcmp(digits, "stop") == 0) {
+        return true;
+    }
     struct endpoint_output out;
     if (endpoint->pairing.approval_pending) {
         bool yes = !line->too_long && (strcmp(digits, "y") == 0 || strcmp(digits, "yes") == 0);
@@ -119,19 +117,22 @@ static void enter_line(int udp, struct endpoint *endpoint, struct line *line) {
         log_warn("the code has %d digits", ACCESS_CODE_DIGITS);
     }
     sodium_memzero(digits, sizeof digits);
+    return false;
 }
 
-static bool read_code(int udp, struct endpoint *endpoint, struct line *line) {
+static bool read_code(int udp, struct endpoint *endpoint, struct line *line, bool *stop) {
     char buf[64];
-    ssize_t n = read(STDIN_FILENO, buf, sizeof buf);
+    ssize_t n = wait_read_input(buf, sizeof buf);
     if (n <= 0) {
-        return n < 0 && (errno == EAGAIN || errno == EINTR);
+        return n == -EAGAIN || n == -EINTR;
     }
     for (ssize_t i = 0; i < n; i++) {
         if (buf[i] == '\n') {
-            enter_line(udp, endpoint, line);
+            *stop |= enter_line(udp, endpoint, line);
             line->len = 0;
             line->too_long = false;
+        } else if (buf[i] == '\r') {
+            continue;
         } else if (line->len < sizeof line->text - 1) {
             line->text[line->len++] = buf[i];
         } else {
@@ -309,9 +310,9 @@ static bool set_up(const struct tunnel_config *config, const struct state_files 
     return false;
 }
 
-static bool run_loop(struct pollfd *sources, int udp, int sig, int tun,
-                     const struct tunnel_config *config, const struct state_files *files,
-                     struct endpoint *endpoint, const char *relay_name) {
+static bool run_loop(int udp, int sig, int tun, const struct tunnel_config *config,
+                     const struct state_files *files, struct endpoint *endpoint,
+                     const char *relay_name) {
     bool stopping = false;
     struct line line = {0};
     uint64_t unpair_until = clock_now_ms() + UNPAIR_WAIT_MS;
@@ -339,27 +340,25 @@ static bool run_loop(struct pollfd *sources, int udp, int sig, int tun,
             break;
         }
 
-        int count = poll(sources, SOURCE_COUNT, wait_time(endpoint));
-        if (count < 0 && errno != EINTR) {
-            log_error("poll: %s", strerror(errno));
+        int ready = wait_for(wait_time(endpoint));
+        if (ready < 0) {
+            log_error("waiting: %s", strerror(-ready));
             return false;
         }
-        if (count <= 0) {
-            continue;
-        }
-        if (sources[SOURCE_UDP].revents != 0) {
+        if ((ready & WAIT_UDP) != 0) {
             udp_receive(udp, tun, endpoint);
         }
-        if (sources[SOURCE_TUN].revents != 0) {
+        if ((ready & WAIT_TUN) != 0) {
             tun_receive(udp, tun, endpoint);
         }
-        if (sources[SOURCE_INPUT].revents != 0 && !read_code(udp, endpoint, &line)) {
-            sources[SOURCE_INPUT].fd = -1;
+        bool stop = (ready & WAIT_SIGNAL) != 0 && signal_read(sig);
+        if ((ready & WAIT_INPUT) != 0 && !read_code(udp, endpoint, &line, &stop)) {
+            wait_watch_input(false);
         }
-        if (sources[SOURCE_SIGNAL].revents == 0 || !signal_read(sig)) {
+        if (!stop) {
             continue;
         }
-        log_info("signal received, stopping");
+        log_info("stopping");
         if (stopping) {
             break;
         }
@@ -407,8 +406,10 @@ static int open_network_device(const struct tunnel_config *config, char *name) {
     int tun = tun_open(name, config->address, config->peer_address, config->prefix, config->mtu);
     if (tun < 0) {
         log_error("network device %s: %s", config->tun_name, strerror(-tun));
-#ifdef __APPLE__
+#if defined(__APPLE__)
         log_error("install reco, or run it with sudo");
+#elif defined(_WIN32)
+        log_error("install reco, its service creates the network device");
 #else
         log_error("install reco, or run: sudo setcap cap_net_admin+ep <path of reco>");
 #endif
@@ -470,12 +471,11 @@ int tunnel_run(const struct tunnel_config *config) {
         log_error("signals: %s", strerror(errno));
         goto cleanup;
     }
-    struct pollfd sources[SOURCE_COUNT] = {
-        [SOURCE_UDP] = {.fd = udp, .events = POLLIN},
-        [SOURCE_SIGNAL] = {.fd = sig, .events = POLLIN},
-        [SOURCE_TUN] = {.fd = tun, .events = POLLIN},
-        [SOURCE_INPUT] = {.fd = -1, .events = POLLIN},
-    };
+    int opened = wait_open(udp, sig, tun);
+    if (opened != 0) {
+        log_error("waiting: %s", strerror(-opened));
+        goto cleanup;
+    }
 
     struct endpoint endpoint = {
         .relay = config->relay,
@@ -497,10 +497,11 @@ int tunnel_run(const struct tunnel_config *config) {
         log_info("this computer is %s", fingerprint);
         log_event("fingerprint", fingerprint);
         bool asks = config->command == COMMAND_HOST || config->command == COMMAND_CONNECT;
-        if (asks) {
-            sources[SOURCE_INPUT].fd = STDIN_FILENO;
-        }
-        if (run_loop(sources, udp, sig, tun, config, &files, &endpoint, relay_name)) {
+#ifdef _WIN32
+        asks = true;
+#endif
+        wait_watch_input(asks);
+        if (run_loop(udp, sig, tun, config, &files, &endpoint, relay_name)) {
             result = 0;
         }
         if (config->command == COMMAND_UNPAIR) {
@@ -517,13 +518,13 @@ int tunnel_run(const struct tunnel_config *config) {
 
 cleanup:
     if (sig >= 0) {
-        close(sig);
+        signal_close(sig);
     }
     if (udp >= 0) {
-        close(udp);
+        udp_close(udp);
     }
     if (tun >= 0) {
-        close(tun);
+        tun_close(tun);
     }
     return result;
 }

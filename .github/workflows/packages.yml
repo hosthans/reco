@@ -1,0 +1,101 @@
+name: packages
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libsodium-dev
+      - run: rustup default 1.94.0
+      - name: test and build
+        run: |
+          static="-Wl,-Bstatic -lsodium -Wl,-Bdynamic -lpthread"
+          make test SODIUM_LIBS="$static"
+          make installer SODIUM_LIBS="$static"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            build/reco-*.run
+            build/reco-*.run.sha256
+          if-no-files-found: error
+  macos:
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install pkg-config librsvg
+      - run: rustup default 1.94.0 && rustup component add clippy
+      - name: test and build
+        run: |
+          export PKG_CONFIG_PATH="$(packaging/macos/libsodium.sh)"
+          make all test core-check rust pkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            build/reco-*.dmg
+            build/reco-*.dmg.sha256
+          if-no-files-found: error
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libsodium
+      - name: build reco.exe
+        shell: msys2 {0}
+        run: |
+          packaging/windows/build.sh
+          imports=$(objdump -p build/windows/reco.exe | grep 'DLL Name')
+          echo "$imports"
+          if echo "$imports" | grep -iE 'libsodium|libgcc|libwinpthread'; then exit 1; fi
+      - name: test and build the window
+        shell: bash
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          rustup default 1.94.0-x86_64-pc-windows-msvc
+          cd rust
+          cargo test -p reco-gui
+          cargo build --release -p reco-gui --bin reco-gui
+          cp target/release/reco-gui.exe ../build/windows/
+          if grep -aiE 'vcruntime[0-9]+\.dll|msvcp[0-9]+\.dll' ../build/windows/reco-gui.exe; then exit 1; fi
+      - name: build the installer
+        shell: bash
+        env:
+          MAKENSIS: C:\Program Files (x86)\NSIS\makensis.exe
+        run: packaging/windows/installer.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            build/reco-*-setup.exe
+            build/reco-*-setup.exe.sha256
+          if-no-files-found: error
+          overwrite: true
+      - name: install, use the service and the network device, uninstall
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $setup = (Get-Item build/reco-*-setup.exe).FullName
+          Start-Process $setup '/S' -Wait
+          $reco = "$env:ProgramFiles\reco\reco.exe"
+          if ((Get-Service reco).Status -ne 'Running') { throw 'the service is not running' }
+          & $reco --version
+          & $reco status --events --state client
+          if ($LASTEXITCODE -ne 0) { throw 'status through the service failed' }
+          $output = & $reco connect --events --state client | Out-String
+          $output
+          if ($output -notmatch '@event device') { throw 'no network device' }
+          Start-Process "$env:ProgramFiles\reco\uninstall.exe" '/S' -Wait
+          Start-Sleep 10
+          if (Get-Service reco -ErrorAction SilentlyContinue) { throw 'the service is still there' }
+          exit 0

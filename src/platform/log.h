@@ -14,7 +14,14 @@ enum log_level { LOG_LEVEL_DEBUG, LOG_LEVEL_INFO, LOG_LEVEL_WARN, LOG_LEVEL_ERRO
 // Writes "ip:port" into out, which holds LOG_ADDRESS_SIZE bytes, and returns out.
 const char *log_address(const struct sockaddr_in *address, char *out);
 
-void log_write(enum log_level level, const char *format, ...) __attribute__((format(printf, 2, 3)));
+#ifdef __MINGW32__
+#define LOG_FORMAT gnu_printf
+#else
+#define LOG_FORMAT printf
+#endif
+
+void log_write(enum log_level level, const char *format, ...)
+    __attribute__((format(LOG_FORMAT, 2, 3)));
 
 void log_enable_events(void);
 

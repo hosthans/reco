@@ -72,6 +72,54 @@ dependencies() { # program or library that needs them
     fi
 }
 
+# The window loads these while it runs, ldd does not show them. pkexec is for the setup window.
+window_dependencies() {
+    packages=""
+    for entry in \
+        libxkbcommon.so.0:libxkbcommon0:libxkbcommon:libxkbcommon \
+        libxkbcommon-x11.so.0:libxkbcommon-x11-0:libxkbcommon-x11:libxkbcommon-x11 \
+        libwayland-client.so.0:libwayland-client0:wayland:libwayland-client \
+        libX11.so.6:libx11-6:libx11:libX11 \
+        libXcursor.so.1:libxcursor1:libxcursor:libXcursor \
+        libXi.so.6:libxi6:libxi:libXi \
+        libEGL.so.1:libegl1:libglvnd:libglvnd-egl \
+        libGL.so.1:libgl1:libglvnd:libglvnd-glx \
+        libvulkan.so.1:libvulkan1:vulkan-icd-loader:vulkan-loader; do
+        IFS=: read -r library apt pacman dnf <<NAMES
+$entry
+NAMES
+        ldconfig -p | grep -q "$library " && continue
+        if has pacman; then
+            packages="$packages $pacman"
+        elif has apt-get; then
+            packages="$packages $apt"
+        else
+            packages="$packages $dnf"
+        fi
+    done
+    if ! has pkexec; then
+        if has apt-get && apt-cache show pkexec >/dev/null 2>&1; then
+            packages="$packages pkexec"
+        elif has apt-get; then
+            packages="$packages policykit-1"
+        else
+            packages="$packages polkit"
+        fi
+    fi
+    [ -n "$packages" ] || return 0
+    echo "Installing what the window needs:$packages"
+    # shellcheck disable=SC2086
+    if has pacman; then
+        pacman -S --needed --noconfirm $packages
+    elif has apt-get; then
+        apt-get install -y $packages || { apt-get update && apt-get install -y $packages; }
+    elif has dnf; then
+        dnf install -y $packages
+    else
+        false
+    fi || echo "Install these yourself, the window needs them:$packages"
+}
+
 runs_here() {
     [ -x "$1" ] || fail "$1 is missing, run: make release"
     "$1" $2 >/dev/null 2>&1 ||
@@ -84,6 +132,7 @@ install_endpoint() { # share user
     tools="setcap setfacl"
     [ "$share" = no ] || tools="$tools nft"
     dependencies "$BIN/reco" "$tools"
+    [ ! -x "$GUI" ] || window_dependencies
     runs_here "$BIN/reco" --version
 
     groupadd --force --system reco

@@ -4,27 +4,34 @@ on:
     tags:
       - "v[0-9]*"
 permissions:
-  contents: write
+  contents: read
 jobs:
-  release:
-    runs-on: ubuntu-22.04
+  version:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libsodium-dev
-      - run: rustup default 1.94.0
       - name: tag matches the version
         run: |
           version=$(awk '/define RECO_VERSION_(MAJOR|MINOR|PATCH)/{v=v s $3; s="."} END{print v}' include/reco/reco.h)
           [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "tag $GITHUB_REF_NAME, but the version is $version"; exit 1; }
-      - name: test and build
-        run: |
-          static="-Wl,-Bstatic -lsodium -Wl,-Bdynamic -lpthread"
-          make test SODIUM_LIBS="$static"
-          make installer SODIUM_LIBS="$static"
+  packages:
+    needs: version
+    uses: ./.github/workflows/packages.yml
+  publish:
+    needs: packages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
       - name: publish
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: >
-          gh release create "$GITHUB_REF_NAME" build/reco-*.run build/reco-*.run.sha256
+          gh release create "$GITHUB_REF_NAME" files/reco-*
           --title "$GITHUB_REF_NAME" --prerelease
-          --notes "Installer for Linux x86_64. Early version, the cryptography has not been reviewed. See CHANGELOG.md."
+          --notes "Installers: .run for Linux x86_64, .dmg for macOS on Apple Silicon, setup.exe for Windows x86_64. None is signed, macOS and Windows warn before the first start. Early version, the cryptography has not been reviewed. See CHANGELOG.md."

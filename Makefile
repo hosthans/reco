@@ -32,9 +32,9 @@ endif
 
 CORE_SRC := $(wildcard src/core/*.c src/core/*/*.c)
 ifeq ($(OS),Darwin)
-  PLATFORM_SRC := $(filter-out %_linux.c,$(wildcard src/platform/*.c))
+  PLATFORM_SRC := $(filter-out %_linux.c %_windows.c,$(wildcard src/platform/*.c))
 else
-  PLATFORM_SRC := $(filter-out %_macos.c,$(wildcard src/platform/*.c))
+  PLATFORM_SRC := $(filter-out %_macos.c %_windows.c,$(wildcard src/platform/*.c))
 endif
 APP_SRC  := $(PLATFORM_SRC) $(wildcard src/endpoint/*.c)
 RELAY_SRC := $(wildcard src/relay/*.c)

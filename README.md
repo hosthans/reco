@@ -44,6 +44,17 @@ To build it: `brew install libsodium pkg-config librsvg`, then
 make pkg
 ```
 
+## Windows
+
+Host and client work as on Linux, on 64-bit Windows 10 or 11. The server (relay) needs Linux.
+
+Run `reco-VERSION-windows-x86_64-setup.exe`. It installs the programs, the tunnel driver Wintun and the reco
+service, which creates the tunnel so that the window needs no administrator rights. Under components you can
+let the client reach devices in the network of a host (later, as administrator: `reco-share on|off|status`).
+Sharing uses Windows NAT, which not every edition has. Keys stay in `%ProgramData%\reco`.
+
+The installer is not signed: Windows SmartScreen asks before it starts.
+
 ## Develop
 
 Needs a C compiler, libsodium, pkg-config and Rust.

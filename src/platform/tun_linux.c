@@ -99,6 +99,10 @@ ssize_t tun_write(int fd, const uint8_t *packet, size_t len) {
     return write(fd, packet, len);
 }
 
+void tun_close(int fd) {
+    close(fd);
+}
+
 int tun_lower_privileges(void) {
     return 0;
 }

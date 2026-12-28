@@ -2,11 +2,21 @@
 #include "endpoint/tunnel.h"
 #include "platform/tun.h"
 #include "reco/reco.h"
+#ifdef _WIN32
+#include "platform/service_windows.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
 
 int main(int argc, char **argv) {
+#ifdef _WIN32
+    int code = 0;
+    if (windows_dispatch(&argc, argv, &code)) {
+        return code;
+    }
+#endif
+
     int lowered = tun_lower_privileges();
     if (lowered != 0) {
         fprintf(stderr, "reco: cannot lower privileges: %s\n", strerror(-lowered));
