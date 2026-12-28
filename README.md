@@ -4,7 +4,8 @@ reco is an open source project for **encrypted tunnels between two computers thr
 Neither side learns the IP address of the other, and the relay cannot read the traffic. Use it for Remote
 Desktop, file shares and other programs, also for devices in the network of the host.
 
-> Early version for Linux, macOS and Windows. Nobody has reviewed its cryptography yet.
+> Early version for Linux, macOS and Windows. No second person has reviewed the cryptography.
+> Build for Windows and macOS was built with LLMs and was reviewed by hosthans. 
 
 ## Install
 
