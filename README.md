@@ -11,9 +11,9 @@ Desktop, file shares and other programs, also for devices in the network of the 
 Download the `.run` file from the releases and start it:
 
 ```bash
-sh reco-0.1.0-linux-x86_64.run                    # computer: a window guides you
-sh reco-0.1.0-linux-x86_64.run relay my-server    # server: needs UDP port 51820 open
-sh reco-0.1.0-linux-x86_64.run uninstall
+sh reco-0.2.0-linux-x86_64.run                    # computer: a window guides you
+sh reco-0.2.0-linux-x86_64.run relay my-server    # server: needs UDP port 51820 open
+sh reco-0.2.0-linux-x86_64.run uninstall
 ```
 
 ## Use

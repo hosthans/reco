@@ -15,7 +15,7 @@ extern "C" {
 #endif
 
 #define RECO_VERSION_MAJOR 0
-#define RECO_VERSION_MINOR 1
+#define RECO_VERSION_MINOR 2
 #define RECO_VERSION_PATCH 0
 
 typedef enum reco_status {

@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions: [SemVer](https
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-28
+
 ### Added
 
 - Windows: host and client with a service, Wintun, sharing and an installer

@@ -2573,14 +2573,14 @@ dependencies = [
 
 [[package]]
 name = "reco"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "reco-sys",
 ]
 
 [[package]]
 name = "reco-gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "eframe",
  "libc",
@@ -2588,7 +2588,7 @@ dependencies = [
 
 [[package]]
 name = "reco-sys"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bindgen",
  "cc",
