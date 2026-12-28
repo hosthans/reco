@@ -81,21 +81,24 @@ jobs:
           if-no-files-found: error
           overwrite: true
       - name: install, use the service and the network device, uninstall
-        shell: pwsh
+        shell: bash
         timeout-minutes: 5
+        env:
+          MSYS2_ARG_CONV_EXCL: "*"
         run: |
-          $PSNativeCommandUseErrorActionPreference = $false
-          $setup = (Get-Item build/reco-*-setup.exe).FullName
-          Start-Process $setup '/S' -Wait
-          $reco = "$env:ProgramFiles\reco\reco.exe"
-          if ((Get-Service reco).Status -ne 'Running') { throw 'the service is not running' }
-          & $reco --version
-          & $reco status --events --state client
-          if ($LASTEXITCODE -ne 0) { throw 'status through the service failed' }
-          $output = & $reco connect --events --state client | Out-String
-          $output
-          if ($output -notmatch '@event device') { throw 'no network device' }
-          Start-Process "$env:ProgramFiles\reco\uninstall.exe" '/S' -Wait
-          Start-Sleep 10
-          if (Get-Service reco -ErrorAction SilentlyContinue) { throw 'the service is still there' }
-          exit 0
+          setup=$(echo build/reco-*-setup.exe)
+          "./$setup" /S
+          directory="$(cygpath "$PROGRAMFILES")/reco"
+          reco="$directory/reco.exe"
+          sc.exe query reco | grep RUNNING
+          "$reco" --version
+          "$reco" status --events --state client
+          "$reco" --events status --state=client
+          output=$("$reco" connect --events --state client || true)
+          echo "$output"
+          echo "$output" | grep '@event device'
+          "$reco" share on
+          "$reco" share off
+          "$directory/uninstall.exe" /S
+          sleep 10
+          if sc.exe query reco; then exit 1; fi

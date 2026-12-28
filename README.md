@@ -4,7 +4,7 @@ reco is an open source project for **encrypted tunnels between two computers thr
 Neither side learns the IP address of the other, and the relay cannot read the traffic. Use it for Remote
 Desktop, file shares and other programs, also for devices in the network of the host.
 
-> Early version for Linux, and macOS. Nobody has reviewed its cryptography yet.
+> Early version for Linux, macOS and Windows. Nobody has reviewed its cryptography yet.
 
 ## Install
 
@@ -50,8 +50,11 @@ Host and client work as on Linux, on 64-bit Windows 10 or 11. The server (relay)
 
 Run `reco-VERSION-windows-x86_64-setup.exe`. It installs the programs, the tunnel driver Wintun and the reco
 service, which creates the tunnel so that the window needs no administrator rights. Under components you can
-let the client reach devices in the network of a host (later, as administrator: `reco-share on|off|status`).
-Sharing uses Windows NAT, which not every edition has. Keys stay in `%ProgramData%\reco`.
+let the client reach devices in the network of a host (later, as administrator: `reco share on|off|status`).
+Sharing uses Windows NAT, which not every edition has. It follows the computer into other networks.
+
+Keys stay in `%ProgramData%\reco`. The service creates them, so `--state` there names a set of keys and does not
+move them into that directory. Besides administrators, only the user who installed reco may use it.
 
 The installer is not signed: Windows SmartScreen asks before it starts.
 

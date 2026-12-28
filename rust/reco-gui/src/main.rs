@@ -341,7 +341,7 @@ impl App {
                 ui.colored_label(
                     YELLOW,
                     if cfg!(windows) {
-                        "Sharing is off. Run once as administrator:  reco-share on"
+                        "Sharing is off. Run once as administrator:  reco share on"
                     } else if cfg!(target_os = "macos") {
                         "Forwarding is off. Run once:  sudo reco-share on"
                     } else {

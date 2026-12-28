@@ -66,7 +66,7 @@ fn tunnel_bytes((received, sent): (u64, u64), packets: (u64, u64)) -> (u64, u64)
     )
 }
 
-/// `reco-share` leaves this file next to the programs.
+/// `reco share` leaves this file next to the programs.
 #[cfg(windows)]
 pub fn forwarding_is_on() -> bool {
     std::env::current_exe().is_ok_and(|exe| exe.with_file_name("sharing").exists())

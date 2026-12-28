@@ -1,5 +1,7 @@
 #include "platform/service_windows.h"
+#include "platform/service_request.h"
 #include "platform/windows/internal.h"
+#include "reco/reco.h"
 
 #include <aclapi.h>
 #include <fcntl.h>
@@ -14,7 +16,6 @@
 #define PIPE_NAME "\\\\.\\pipe\\reco"
 #define REGISTRY_KEY "SOFTWARE\\reco"
 #define REQUEST_SIZE 2048
-#define MAX_ARGUMENTS 48
 #define EXIT_MARK "@exit "
 
 bool program_path(const char *file, char *out, size_t cap) {
@@ -79,18 +80,7 @@ static DWORD WINAPI forward_input(LPVOID pipe) {
 }
 
 // The unprivileged side: hands the arguments to the service and passes input and output through.
-static int run_client(int argc, char **argv) {
-    char request[REQUEST_SIZE];
-    DWORD len = 0;
-    for (int i = 1; i < argc; i++) {
-        size_t size = strlen(argv[i]) + 1;
-        if (size > sizeof request - len) {
-            fputs("reco: arguments are too long\n", stderr);
-            return 2;
-        }
-        memcpy(request + len, argv[i], size);
-        len += (DWORD)size;
-    }
+static int run_client(const char *request, DWORD len) {
     HANDLE pipe = INVALID_HANDLE_VALUE;
     for (int attempt = 0; attempt < 20 && pipe == INVALID_HANDLE_VALUE; attempt++) {
         pipe = CreateFileA(PIPE_NAME, GENERIC_READ | FILE_WRITE_DATA, 0, NULL, OPEN_EXISTING,
@@ -167,78 +157,23 @@ static bool user_of_pipe(HANDLE pipe, char *out, size_t cap) {
     return ok;
 }
 
-static bool append(char *line, size_t cap, const char *argument) {
-    size_t used = strlen(line);
-    int n = snprintf(line + used, cap - used, " \"%s\"", argument);
-    return n > 0 && (size_t)n < cap - used;
-}
-
-static bool one_of(const char *word, const char *const *list, size_t count) {
-    for (size_t i = 0; i < count; i++) {
-        if (strcmp(word, list[i]) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// The request comes from an unprivileged program. Only known commands and options pass, and the
-// directory for the keys is chosen here: of the given one only the role at its end counts.
-static bool worker_command(char *request, DWORD len, const char *user, char *out, size_t cap) {
-    static const char *const commands[] = {"join", "host", "connect", "unpair", "status"};
-    static const char *const flags[] = {"--events", "--test"};
-    static const char *const valued[] = {"--listen", "--route", "--address", "--peer-address",
-                                         "--mtu"};
-    if (len == 0 || request[len - 1] != '\0') {
-        return false;
-    }
+static bool worker_command(const char *request, DWORD len, const char *user, char *out,
+                           size_t cap) {
     char self[MAX_PATH];
     char data[MAX_PATH];
+    char directory[MAX_PATH];
     DWORD data_len = GetEnvironmentVariableA("ProgramData", data, sizeof data);
     if (GetModuleFileNameA(NULL, self, sizeof self) == 0 || data_len == 0 ||
         data_len >= sizeof data) {
         return false;
     }
-    int n = snprintf(out, cap, "\"%s\" --worker", self);
-    if (n < 0 || (size_t)n >= cap) {
+    int n = snprintf(directory, sizeof directory, "%s\\reco\\%s", data, user);
+    if (n < 0 || (size_t)n >= sizeof directory) {
         return false;
     }
-    const char *role = "default";
-    int count = 0;
-    for (const char *word = request; word < request + len; word += strlen(word) + 1) {
-        if (++count > MAX_ARGUMENTS) {
-            return false;
-        }
-        const char *next = word + strlen(word) + 1;
-        if (strcmp(word, "--state") == 0 && next < request + len) {
-            const char *end = strrchr(next, '\\');
-            end = end != NULL ? end + 1 : next;
-            role = strcmp(end, "host") == 0     ? "host"
-                   : strcmp(end, "client") == 0 ? "client"
-                                                : "default";
-            word = next;
-            continue;
-        }
-        bool value_follows = one_of(word, valued, sizeof valued / sizeof *valued);
-        if (value_follows) {
-            if (next >= request + len || strpbrk(next, "\"\\ \t\r\n") != NULL ||
-                !append(out, cap, word) || !append(out, cap, next)) {
-                return false;
-            }
-            word = next;
-            continue;
-        }
-        bool plain = word[0] != '-' && strpbrk(word, "\"\\ \t\r\n") == NULL;
-        if ((!plain && !one_of(word, flags, sizeof flags / sizeof *flags)) ||
-            (count == 1 && !one_of(word, commands, sizeof commands / sizeof *commands)) ||
-            !append(out, cap, word)) {
-            return false;
-        }
-    }
-    char state[MAX_PATH];
-    n = snprintf(state, sizeof state, "%s\\reco\\%s\\%s", data, user, role);
-    return n > 0 && (size_t)n < sizeof state && append(out, cap, "--state") &&
-           append(out, cap, state);
+    n = snprintf(out, cap, "\"%s\" --worker", self);
+    return n > 0 && (size_t)n < cap &&
+           request_worker_arguments(request, len, directory, out + n, cap - (size_t)n);
 }
 
 struct link {
@@ -301,10 +236,15 @@ static DWORD WINAPI serve(LPVOID context) {
     DWORD code = 2;
     struct link link = {.pipe = pipe};
     HANDLE output = NULL;
-    if (receive_all(pipe, &len, sizeof len) && len <= sizeof request &&
-        receive_all(pipe, request, len) && user_of_pipe(pipe, user, sizeof user) &&
-        worker_command(request, len, user, command, sizeof command) &&
-        spawn(command, &link.input, &output, &link.process)) {
+    bool received = receive_all(pipe, &len, sizeof len) && len <= sizeof request &&
+                    receive_all(pipe, request, len) && user_of_pipe(pipe, user, sizeof user);
+    bool allowed = received && worker_command(request, len, user, command, sizeof command);
+    if (received && !allowed) {
+        static const char refused[] = "reco: the service does not allow these arguments\n";
+        send_all(pipe, refused, sizeof refused - 1);
+        FlushFileBuffers(pipe);
+    }
+    if (allowed && spawn(command, &link.input, &output, &link.process)) {
         HANDLE feeder = CreateThread(NULL, 0, feed_worker, &link, 0, NULL);
         char buf[512];
         DWORD n = 0;
@@ -436,9 +376,10 @@ static void WINAPI service_main(DWORD argc, LPSTR *argv) {
                                                        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE};
     SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits);
     AssignProcessToJobObject(job, GetCurrentProcess());
-    if (protect_data()) {
+    if (reco_init() == RECO_OK && protect_data()) {
         HANDLE thread = CreateThread(NULL, 0, accept_clients, NULL, 0, NULL);
         if (thread != NULL) {
+            share_watch();
             report_status(SERVICE_RUNNING);
             WaitForSingleObject(stopped, INFINITE);
         }
@@ -530,6 +471,58 @@ static int service_install(void) {
     return ok ? 0 : 1;
 }
 
+#define ENVIRONMENT_KEY L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"
+
+static void update_path(bool add) {
+    wchar_t own[MAX_PATH];
+    DWORD own_len = GetModuleFileNameW(NULL, own, MAX_PATH);
+    wchar_t *end = own_len > 0 && own_len < MAX_PATH ? wcsrchr(own, L'\\') : NULL;
+    DWORD size = 0;
+    DWORD flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+    if (end == NULL || RegGetValueW(HKEY_LOCAL_MACHINE, ENVIRONMENT_KEY, L"Path", flags, NULL, NULL,
+                                    &size) != ERROR_SUCCESS) {
+        return;
+    }
+    *end = L'\0';
+    size_t cap = size / sizeof(wchar_t) + MAX_PATH + 2;
+    wchar_t *old = calloc(cap, sizeof *old);
+    wchar_t *new = calloc(cap, sizeof *new);
+    if (old != NULL && new != NULL &&
+        RegGetValueW(HKEY_LOCAL_MACHINE, ENVIRONMENT_KEY, L"Path", flags, NULL, old, &size) ==
+            ERROR_SUCCESS) {
+        size_t used = 0;
+        for (const wchar_t *part = old; *part != L'\0';) {
+            size_t len = wcscspn(part, L";");
+            if (len > 0 && (len != wcslen(own) || _wcsnicmp(part, own, len) != 0)) {
+                used += (size_t)swprintf(new + used, cap - used, L"%ls%.*ls", used > 0 ? L";" : L"",
+                                         (int)len, part);
+            }
+            part += len + (part[len] == L';' ? 1 : 0);
+        }
+        if (add) {
+            used += (size_t)swprintf(new + used, cap - used, L"%ls%ls", used > 0 ? L";" : L"", own);
+        }
+        RegSetKeyValueW(HKEY_LOCAL_MACHINE, ENVIRONMENT_KEY, L"Path", REG_EXPAND_SZ, new,
+                        (DWORD)((used + 1) * sizeof *new));
+        SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"Environment",
+                            SMTO_ABORTIFHUNG, 5000, NULL);
+    }
+    free(old);
+    free(new);
+}
+
+static bool full_path(const char *path, char *out, size_t cap) {
+    DWORD len = GetFullPathNameA(path, (DWORD)cap, out, NULL);
+    if (len == 0 || len >= cap) {
+        return false;
+    }
+    while (len > 3 && out[len - 1] == '\\') {
+        out[--len] = '\0';
+    }
+    CharLowerBuffA(out, len);
+    return true;
+}
+
 bool windows_dispatch(int *argc, char **argv, int *code) {
     // lines end in "\n" only, other programs read them
     _setmode(_fileno(stdin), _O_BINARY);
@@ -542,10 +535,15 @@ bool windows_dispatch(int *argc, char **argv, int *code) {
     }
     const char *first = *argc > 1 ? argv[1] : "";
     if (strcmp(first, "--worker") == 0) {
-        for (int i = 1; i < *argc; i++) {
-            argv[i] = argv[i + 1];
+        int skipped = 1;
+        if (*argc > 2 && strcmp(argv[2], "--debug-log") == 0) {
+            _putenv_s("RECO_LOG", "debug");
+            skipped = 2;
         }
-        --*argc;
+        for (int i = 1; i + skipped <= *argc; i++) {
+            argv[i] = argv[i + skipped];
+        }
+        *argc -= skipped;
         return false;
     }
     if (strcmp(first, "service") == 0) {
@@ -554,13 +552,31 @@ bool windows_dispatch(int *argc, char **argv, int *code) {
         return true;
     }
     if (strcmp(first, "service-install") == 0 || strcmp(first, "service-remove") == 0) {
-        *code = strcmp(first, "service-install") == 0 ? service_install() : service_remove();
+        bool install = strcmp(first, "service-install") == 0;
+        *code = install ? service_install() : service_remove();
+        if (*code == 0) {
+            update_path(install);
+        }
         return true;
     }
-    if (strcmp(first, "join") != 0 && strcmp(first, "host") != 0 && strcmp(first, "connect") != 0 &&
-        strcmp(first, "unpair") != 0 && strcmp(first, "status") != 0) {
-        return false;
+    if (strcmp(first, "share") == 0) {
+        *code = share_command(*argc, argv);
+        return true;
     }
-    *code = run_client(*argc, argv);
+    char request[REQUEST_SIZE];
+    size_t len = 0;
+    const char *level = getenv("RECO_LOG");
+    switch (request_pack(*argc, argv, level != NULL && strcmp(level, "debug") == 0, full_path,
+                         request, sizeof request, &len)) {
+    case REQUEST_LOCAL:
+        return false;
+    case REQUEST_TOO_LONG:
+        fputs("reco: arguments are too long\n", stderr);
+        *code = 2;
+        return true;
+    case REQUEST_SERVICE:
+        break;
+    }
+    *code = run_client(request, (DWORD)len);
     return true;
 }

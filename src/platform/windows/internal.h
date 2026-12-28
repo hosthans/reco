@@ -14,4 +14,8 @@ bool tun_pending(void);
 
 bool program_path(const char *file, char *out, size_t cap);
 
+int share_command(int argc, char **argv);
+
+void share_watch(void);
+
 #endif

@@ -8,7 +8,6 @@ InstallDir "$PROGRAMFILES64\reco"
 RequestExecutionLevel admin
 
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\reco"
-!define POWERSHELL '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass'
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
@@ -45,9 +44,6 @@ Section "reco" SecMain
     File "..\..\build\windows\reco-gui.exe"
     File "..\..\build\windows\wintun.dll"
     File "..\..\build\windows\wintun-license.txt"
-    File "..\..\build\windows\reco-share.ps1"
-    File "..\..\build\windows\reco-share.cmd"
-    File "..\..\build\windows\path.ps1"
     WriteUninstaller "$INSTDIR\uninstall.exe"
 
     nsExec::ExecToLog '"$INSTDIR\reco.exe" service-install'
@@ -56,7 +52,6 @@ Section "reco" SecMain
         MessageBox MB_ICONSTOP "The reco service could not be started." /SD IDOK
         Abort
     ${EndIf}
-    nsExec::ExecToLog `${POWERSHELL} -File "$INSTDIR\path.ps1" add`
 
     SetShellVarContext all
     CreateShortcut "$SMPROGRAMS\reco.lnk" "$INSTDIR\reco-gui.exe"
@@ -71,28 +66,24 @@ Section "Let the other computer reach this one through the tunnel" SecFirewall
 SectionEnd
 
 Section /o "Give access to other devices in the network of this computer (host)" SecShare
-    nsExec::ExecToLog `${POWERSHELL} -File "$INSTDIR\reco-share.ps1" on`
+    nsExec::ExecToLog '"$INSTDIR\reco.exe" share on'
     Pop $0
     ${If} $0 != 0
-        MessageBox MB_ICONEXCLAMATION "Sharing could not be turned on, see reco-share." /SD IDOK
+        MessageBox MB_ICONEXCLAMATION "Sharing could not be turned on, see reco share." /SD IDOK
     ${EndIf}
 SectionEnd
 
 Section "Uninstall"
     SetRegView 64
-    nsExec::ExecToLog `${POWERSHELL} -File "$INSTDIR\reco-share.ps1" off`
+    nsExec::ExecToLog '"$INSTDIR\reco.exe" share off'
     nsExec::ExecToLog '"$INSTDIR\reco.exe" service-remove'
     nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="reco tunnel"'
-    nsExec::ExecToLog `${POWERSHELL} -File "$INSTDIR\path.ps1" remove`
     SetShellVarContext all
     Delete "$SMPROGRAMS\reco.lnk"
     Delete "$INSTDIR\reco.exe"
     Delete "$INSTDIR\reco-gui.exe"
     Delete "$INSTDIR\wintun.dll"
     Delete "$INSTDIR\wintun-license.txt"
-    Delete "$INSTDIR\reco-share.ps1"
-    Delete "$INSTDIR\reco-share.cmd"
-    Delete "$INSTDIR\path.ps1"
     Delete "$INSTDIR\sharing"
     Delete "$INSTDIR\uninstall.exe"
     RMDir "$INSTDIR"

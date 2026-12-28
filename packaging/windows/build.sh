@@ -16,6 +16,7 @@ mkdir -p "$out"
     src/platform/log.c src/platform/clock_windows.c src/platform/keys_windows.c \
     src/platform/state_windows.c src/platform/signals_windows.c src/platform/udp_windows.c \
     src/platform/wait_windows.c src/platform/tun_windows.c src/platform/service_windows.c \
-    -L"$SODIUM/lib" -lsodium -lws2_32 -liphlpapi -ladvapi32 -lwtsapi32 \
+    src/platform/service_request.c src/platform/share_windows.c \
+    -L"$SODIUM/lib" -lsodium -lws2_32 -liphlpapi -ladvapi32 -lwtsapi32 -lole32 -loleaut32 -lwbemuuid \
     -o "$out/reco.exe"
 echo "$out/reco.exe"

@@ -3,4 +3,3 @@
 *.h  diff=cpp
 *.rs diff=rust
 rust/Cargo.lock linguist-generated=true
-*.cmd text eol=crlf

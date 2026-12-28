@@ -17,7 +17,6 @@ echo "$WINTUN_SHA  $out/$WINTUN" | sha256sum -c -
 unzip -o -q -j "$out/$WINTUN" wintun/bin/amd64/wintun.dll wintun/LICENSE.txt -d "$out"
 mv "$out/LICENSE.txt" "$out/wintun-license.txt"
 
-cp packaging/windows/reco-share.ps1 packaging/windows/reco-share.cmd packaging/windows/path.ps1 "$out"
 "${MAKENSIS:-makensis}" -V2 -DVERSION="$version" packaging/windows/reco.nsi
 (cd build && sha256sum "reco-$version-windows-x86_64-setup.exe" \
     >"reco-$version-windows-x86_64-setup.exe.sha256")
