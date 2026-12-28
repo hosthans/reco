@@ -4,7 +4,7 @@ reco is an open source project for **encrypted tunnels between two computers thr
 Neither side learns the IP address of the other, and the relay cannot read the traffic. Use it for Remote
 Desktop, file shares and other programs, also for devices in the network of the host.
 
-> Early version for Linux. Nobody has reviewed its cryptography yet.
+> Early version for Linux, and macOS. Nobody has reviewed its cryptography yet.
 
 ## Install
 
@@ -24,6 +24,25 @@ sh reco-0.1.0-linux-x86_64.run uninstall
 4. On the host: allow the client. Later connections need the code that the host shows.
 
 The host is `10.77.0.1`, the client `10.77.0.2`. `sudo reco-relay help` lists the server commands.
+
+## macOS
+
+Host and client work as on Linux. The server (relay) needs Linux.
+
+Open `reco-VERSION-macos-arm64.dmg` and then **Install reco**. Under **Customize** you can let the client reach
+devices in the network of a host (later: `sudo reco-share on|off|status`). Start reco from the Applications
+folder. **Uninstall reco** in the same disk image removes it, keys stay.
+
+If the macOS firewall runs in stealth mode, a Mac host answers no ping from the client and forwards none.
+Other connections work.
+
+The package is not signed by Apple yet: after a download, allow it in System Settings, Privacy & Security.
+
+To build it: `brew install libsodium pkg-config librsvg`, then
+
+```bash
+make pkg
+```
 
 ## Develop
 

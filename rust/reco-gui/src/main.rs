@@ -8,6 +8,7 @@ use reco_gui::widgets::{
 use reco_gui::{
     link, networks,
     process::{Process, RelayState, Stored, Wake, bin_dir, stored},
+    system::{forwarding_is_on, traffic},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -68,15 +69,6 @@ fn log_view(ui: &mut egui::Ui, process: &mut Process) {
     });
 }
 
-/// Bytes the network device has received and sent.
-fn traffic() -> Option<(u64, u64)> {
-    let read = |name: &str| {
-        let path = format!("/sys/class/net/reco0/statistics/{name}");
-        std::fs::read_to_string(path).ok()?.trim().parse().ok()
-    };
-    Some((read("rx_bytes")?, read("tx_bytes")?))
-}
-
 fn megabytes(bytes: u64) -> String {
     format!("{}.{} MB", bytes / 1_000_000, bytes % 1_000_000 / 100_000)
 }
@@ -131,7 +123,8 @@ fn status_panel(
                     details.push_str("  |  test mode");
                 } else {
                     details.push_str(&format!("  |  address {other_address}"));
-                    if let Some((received, sent)) = traffic() {
+                    let device = state.device.as_deref().unwrap_or("reco0");
+                    if let Some((received, sent)) = traffic(device) {
                         details.push_str(&format!(
                             "  |  received {}, sent {}",
                             megabytes(received),
@@ -343,7 +336,11 @@ impl App {
             if !self.host_networks.is_empty() && !forwarding_is_on() {
                 ui.colored_label(
                     YELLOW,
-                    "Forwarding is off. Run once:  sudo systemctl enable --now reco-share",
+                    if cfg!(target_os = "macos") {
+                        "Forwarding is off. Run once:  sudo reco-share on"
+                    } else {
+                        "Forwarding is off. Run once:  sudo systemctl enable --now reco-share"
+                    },
                 );
             }
         });
@@ -535,10 +532,6 @@ fn save_networks(state: &Path, shared: &[String]) {
     }
 }
 
-fn forwarding_is_on() -> bool {
-    std::fs::read_to_string("/proc/sys/net/ipv4/ip_forward").is_ok_and(|value| value.trim() == "1")
-}
-
 /// Entries with a button to remove them, and a field to add one. Changes need a new connection.
 fn network_list(
     ui: &mut egui::Ui,
@@ -588,7 +581,11 @@ fn network_hint(ui: &mut egui::Ui, process: &Process) {
             title(
                 ui,
                 "No permission for the network device",
-                "Install reco with packaging/install.sh, or switch on test mode below.",
+                if cfg!(target_os = "macos") {
+                    "Install reco with its installer, or switch on test mode below."
+                } else {
+                    "Install reco with packaging/install.sh, or switch on test mode below."
+                },
             );
         });
     }

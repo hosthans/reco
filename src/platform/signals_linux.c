@@ -3,8 +3,8 @@
 #include <signal.h>
 #include <stddef.h>
 #include <sys/signalfd.h>
+#include <unistd.h>
 
-// Turns SIGINT and SIGTERM into a file descriptor that epoll can watch.
 int signal_open(void) {
     sigset_t mask;
     sigemptyset(&mask);
@@ -14,4 +14,9 @@ int signal_open(void) {
         return -1;
     }
     return signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
+}
+
+bool signal_read(int fd) {
+    struct signalfd_siginfo info;
+    return read(fd, &info, sizeof info) == (ssize_t)sizeof info;
 }

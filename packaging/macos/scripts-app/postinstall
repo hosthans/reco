@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+
+reco=/Applications/reco.app/Contents/MacOS/reco
+support="/Library/Application Support/reco"
+
+dseditgroup -o read reco >/dev/null 2>&1 || dseditgroup -o create reco
+chown root:reco "$reco"
+# the only special right: create the network device, given up right after that
+chmod 4750 "$reco"
+
+user=$(stat -f %Su /dev/console)
+if [ -n "$user" ] && [ "$user" != root ]; then
+    dseditgroup -o edit -a "$user" -t user reco
+    # the access list works at once, the group may only after the next login
+    chmod +a "user:$user allow read,execute" "$reco"
+fi
+
+mkdir -p /usr/local/bin
+ln -sf "$reco" /usr/local/bin/reco
+ln -sf "$support/reco-share" /usr/local/bin/reco-share

@@ -68,7 +68,9 @@ int tun_add_route(const char *name, const struct route *route) {
     return result;
 }
 
-int tun_open(const char *name, struct in_addr address, uint8_t prefix, uint16_t mtu) {
+int tun_open(char *name, struct in_addr address, struct in_addr peer, uint8_t prefix,
+             uint16_t mtu) {
+    (void)peer;
     if (strlen(name) >= IFNAMSIZ || prefix > 32) {
         return -EINVAL;
     }
@@ -87,6 +89,18 @@ int tun_open(const char *name, struct in_addr address, uint8_t prefix, uint16_t 
         return result;
     }
     return fd;
+}
+
+ssize_t tun_read(int fd, uint8_t *packet, size_t cap) {
+    return read(fd, packet, cap);
+}
+
+ssize_t tun_write(int fd, const uint8_t *packet, size_t len) {
+    return write(fd, packet, len);
+}
+
+int tun_lower_privileges(void) {
+    return 0;
 }
 
 int tun_drop_privileges(void) {

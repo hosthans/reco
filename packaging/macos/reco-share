@@ -1,0 +1,74 @@
+#!/bin/sh
+# Lets the reco client reach devices in the network of this host. Which devices, is set in reco.
+set -eu
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+
+CLIENT=10.77.0.2
+ANCHOR=com.apple/reco
+LABEL=org.reco.share
+PLIST=/Library/LaunchDaemons/$LABEL.plist
+TOKEN=/var/run/reco-share.token
+
+usage() {
+    echo "Usage: sudo reco-share on|off|status"
+    exit 1
+}
+
+# pf translates per interface, so the rules follow the interfaces that have an address now.
+rules() {
+    interfaces=$(ifconfig -l | tr ' ' '\n' | grep -vE '^(lo|utun)[0-9]*$' |
+        while read -r name; do
+            if ifconfig "$name" 2>/dev/null | grep -q 'inet '; then echo "$name"; fi
+        done)
+    echo "scrub in on ! lo0 inet from $CLIENT to any max-mss 1240"
+    echo "scrub out on ! lo0 inet from any to $CLIENT max-mss 1240"
+    for name in $interfaces; do
+        echo "nat on $name inet from $CLIENT to any -> ($name)"
+    done
+}
+
+stop() {
+    pfctl -q -a "$ANCHOR" -F all 2>/dev/null || true
+    if [ -f "$TOKEN" ]; then
+        pfctl -q -X "$(cat "$TOKEN")" 2>/dev/null || true
+        rm -f "$TOKEN"
+    fi
+}
+
+# Runs as the service until launchd stops it.
+watch() {
+    trap 'stop; exit 0' TERM INT
+    sysctl -qw net.inet.ip.forwarding=1
+    pfctl -E 2>&1 | awk '/^Token/ { print $NF }' >"$TOKEN"
+    loaded=""
+    while :; do
+        wanted=$(rules)
+        if [ "$wanted" != "$loaded" ] || [ -z "$(pfctl -a "$ANCHOR" -s nat 2>/dev/null)" ]; then
+            echo "$wanted" | pfctl -q -a "$ANCHOR" -f - && loaded=$wanted
+        fi
+        sleep 5 &
+        wait $!
+    done
+}
+
+[ $# -eq 1 ] || usage
+[ "$(id -u)" -eq 0 ] || { echo "run with sudo"; exit 1; }
+
+case $1 in
+on)
+    launchctl enable "system/$LABEL"
+    launchctl print "system/$LABEL" >/dev/null 2>&1 || launchctl bootstrap system "$PLIST"
+    echo "sharing is on"
+    ;;
+off)
+    launchctl bootout "system/$LABEL" 2>/dev/null || true
+    launchctl disable "system/$LABEL"
+    stop
+    echo "sharing is off (IP forwarding is left as it is)"
+    ;;
+status)
+    if launchctl print "system/$LABEL" >/dev/null 2>&1; then echo "on"; else echo "off"; fi
+    ;;
+watch) watch ;;
+*) usage ;;
+esac

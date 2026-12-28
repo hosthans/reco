@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>reco</title>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+    <options customize="always" require-scripts="false" hostArchitectures="@ARCH@"/>
+    <volume-check><allowed-os-versions><os-version min="@MINOS@"/></allowed-os-versions></volume-check>
+    <choices-outline>
+        <line choice="app"/>
+        <line choice="share"/>
+    </choices-outline>
+    <choice id="app" title="reco" description="The program to connect to other computers or be connected to." enabled="false">
+        <pkg-ref id="org.reco.app"/>
+    </choice>
+    <choice id="share" title="Give access to other devices in the network of this computer" description="For Remote Desktop or file shares there. Only on a host. This turns on forwarding, like in a router." start_selected="false">
+        <pkg-ref id="org.reco.share"/>
+    </choice>
+    <pkg-ref id="org.reco.app" version="@VERSION@">app.pkg</pkg-ref>
+    <pkg-ref id="org.reco.share" version="@VERSION@">share.pkg</pkg-ref>
+</installer-gui-script>

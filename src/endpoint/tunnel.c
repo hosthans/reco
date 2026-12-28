@@ -12,11 +12,10 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <limits.h>
+#include <poll.h>
 #include <sodium.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/epoll.h>
-#include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -56,7 +55,7 @@ static void udp_receive(int udp, int tun, struct endpoint *endpoint) {
             send_to_relay(udp, endpoint, &out);
         }
         if (endpoint->inbound_len != 0) {
-            if (tun >= 0 && write(tun, endpoint->inbound, endpoint->inbound_len) < 0) {
+            if (tun >= 0 && tun_write(tun, endpoint->inbound, endpoint->inbound_len) < 0) {
                 log_debug("write to the network device: %s", strerror(errno));
             }
             endpoint->inbound_len = 0;
@@ -67,7 +66,7 @@ static void udp_receive(int udp, int tun, struct endpoint *endpoint) {
 static void tun_receive(int udp, int tun, struct endpoint *endpoint) {
     uint8_t packet[2048];
     for (int i = 0; i < RECEIVE_BATCH; i++) {
-        ssize_t n = read(tun, packet, sizeof packet);
+        ssize_t n = tun_read(tun, packet, sizeof packet);
         if (n <= 0) {
             return;
         }
@@ -78,10 +77,7 @@ static void tun_receive(int udp, int tun, struct endpoint *endpoint) {
     }
 }
 
-static int watch(int ep, int fd) {
-    struct epoll_event event = {.events = EPOLLIN, .data.fd = fd};
-    return epoll_ctl(ep, EPOLL_CTL_ADD, fd, &event);
-}
+enum source { SOURCE_UDP, SOURCE_SIGNAL, SOURCE_TUN, SOURCE_INPUT, SOURCE_COUNT };
 
 static int wait_time(const struct endpoint *endpoint) {
     uint64_t next = endpoint_next_tick(endpoint);
@@ -313,9 +309,9 @@ static bool set_up(const struct tunnel_config *config, const struct state_files 
     return false;
 }
 
-static bool run_loop(int ep, int udp, int sig, int tun, const struct tunnel_config *config,
-                     const struct state_files *files, struct endpoint *endpoint,
-                     const char *relay_name) {
+static bool run_loop(struct pollfd *sources, int udp, int sig, int tun,
+                     const struct tunnel_config *config, const struct state_files *files,
+                     struct endpoint *endpoint, const char *relay_name) {
     bool stopping = false;
     struct line line = {0};
     uint64_t unpair_until = clock_now_ms() + UNPAIR_WAIT_MS;
@@ -343,33 +339,24 @@ static bool run_loop(int ep, int udp, int sig, int tun, const struct tunnel_conf
             break;
         }
 
-        struct epoll_event ready;
-        int count = epoll_wait(ep, &ready, 1, wait_time(endpoint));
+        int count = poll(sources, SOURCE_COUNT, wait_time(endpoint));
         if (count < 0 && errno != EINTR) {
-            log_error("epoll_wait: %s", strerror(errno));
+            log_error("poll: %s", strerror(errno));
             return false;
         }
-        if (count != 1) {
+        if (count <= 0) {
             continue;
         }
-        if (ready.data.fd == udp) {
+        if (sources[SOURCE_UDP].revents != 0) {
             udp_receive(udp, tun, endpoint);
-            continue;
         }
-        if (ready.data.fd == tun) {
+        if (sources[SOURCE_TUN].revents != 0) {
             tun_receive(udp, tun, endpoint);
-            continue;
         }
-
-        if (ready.data.fd == STDIN_FILENO) {
-            if (!read_code(udp, endpoint, &line)) {
-                epoll_ctl(ep, EPOLL_CTL_DEL, STDIN_FILENO, NULL);
-            }
-            continue;
+        if (sources[SOURCE_INPUT].revents != 0 && !read_code(udp, endpoint, &line)) {
+            sources[SOURCE_INPUT].fd = -1;
         }
-
-        struct signalfd_siginfo info;
-        if (read(sig, &info, sizeof info) != (ssize_t)sizeof info) {
+        if (sources[SOURCE_SIGNAL].revents == 0 || !signal_read(sig)) {
             continue;
         }
         log_info("signal received, stopping");
@@ -416,11 +403,15 @@ static int show_status(const struct state_files *files) {
     return 0;
 }
 
-static int open_network_device(const struct tunnel_config *config) {
-    int tun = tun_open(config->tun_name, config->address, config->prefix, config->mtu);
+static int open_network_device(const struct tunnel_config *config, char *name) {
+    int tun = tun_open(name, config->address, config->peer_address, config->prefix, config->mtu);
     if (tun < 0) {
         log_error("network device %s: %s", config->tun_name, strerror(-tun));
+#ifdef __APPLE__
+        log_error("install reco, or run it with sudo");
+#else
         log_error("install reco, or run: sudo setcap cap_net_admin+ep <path of reco>");
+#endif
         log_event("error", "no-network-device");
     }
     return tun;
@@ -433,13 +424,16 @@ int tunnel_run(const struct tunnel_config *config) {
     bool tunnel = config->command == COMMAND_HOST || config->command == COMMAND_CONNECT;
     int tun = -1;
     if (tunnel && !config->test_traffic) {
-        tun = open_network_device(config);
+        char name[IF_NAMESIZE];
+        memcpy(name, config->tun_name, sizeof name);
+        tun = open_network_device(config, name);
         if (tun < 0) {
             return -1;
         }
+        log_event("device", name);
         // Only the client sends these networks into the tunnel. The host reaches them as before.
         for (size_t i = 0; config->command == COMMAND_CONNECT && i < config->route_count; i++) {
-            int added = tun_add_route(config->tun_name, &config->routes[i]);
+            int added = tun_add_route(name, &config->routes[i]);
             if (added != 0) {
                 log_warn("cannot add a route into the tunnel: %s", strerror(-added));
             }
@@ -448,7 +442,6 @@ int tunnel_run(const struct tunnel_config *config) {
     int dropped = tun_drop_privileges();
 
     int result = -1;
-    int ep = -1;
     int sig = -1;
     int udp = -1;
     if (dropped != 0) {
@@ -474,14 +467,15 @@ int tunnel_run(const struct tunnel_config *config) {
     }
     sig = signal_open();
     if (sig < 0) {
-        log_error("signalfd: %s", strerror(errno));
+        log_error("signals: %s", strerror(errno));
         goto cleanup;
     }
-    ep = epoll_create1(EPOLL_CLOEXEC);
-    if (ep < 0 || watch(ep, udp) < 0 || watch(ep, sig) < 0 || (tun >= 0 && watch(ep, tun) < 0)) {
-        log_error("epoll: %s", strerror(errno));
-        goto cleanup;
-    }
+    struct pollfd sources[SOURCE_COUNT] = {
+        [SOURCE_UDP] = {.fd = udp, .events = POLLIN},
+        [SOURCE_SIGNAL] = {.fd = sig, .events = POLLIN},
+        [SOURCE_TUN] = {.fd = tun, .events = POLLIN},
+        [SOURCE_INPUT] = {.fd = -1, .events = POLLIN},
+    };
 
     struct endpoint endpoint = {
         .relay = config->relay,
@@ -503,10 +497,10 @@ int tunnel_run(const struct tunnel_config *config) {
         log_info("this computer is %s", fingerprint);
         log_event("fingerprint", fingerprint);
         bool asks = config->command == COMMAND_HOST || config->command == COMMAND_CONNECT;
-        if (asks && watch(ep, STDIN_FILENO) < 0) {
-            log_warn("cannot read from standard input: %s", strerror(errno));
+        if (asks) {
+            sources[SOURCE_INPUT].fd = STDIN_FILENO;
         }
-        if (run_loop(ep, udp, sig, tun, config, &files, &endpoint, relay_name)) {
+        if (run_loop(sources, udp, sig, tun, config, &files, &endpoint, relay_name)) {
             result = 0;
         }
         if (config->command == COMMAND_UNPAIR) {
@@ -522,9 +516,6 @@ int tunnel_run(const struct tunnel_config *config) {
     endpoint_wipe(&endpoint);
 
 cleanup:
-    if (ep >= 0) {
-        close(ep);
-    }
     if (sig >= 0) {
         close(sig);
     }

@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions: [SemVer](https
 
 ## Unreleased
 
+### Added
+
+- macOS: host and client with network device `utun`, sharing with `reco-share`, installer package (`make pkg`)
+
 ## 0.1.0 - 2026-12-27
 
 ### Added

@@ -2,7 +2,9 @@
 #define RECO_PLATFORM_TUN_H
 
 #include <netinet/in.h>
+#include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #define TUN_MAX_ROUTES 8
 
@@ -14,7 +16,13 @@ struct route {
 // Sends the traffic for a network into the device. Call it before the privileges are dropped.
 int tun_add_route(const char *name, const struct route *route);
 
-int tun_open(const char *name, struct in_addr address, uint8_t prefix, uint16_t mtu);
+int tun_open(char *name, struct in_addr address, struct in_addr peer, uint8_t prefix, uint16_t mtu);
+
+ssize_t tun_read(int fd, uint8_t *packet, size_t cap);
+
+ssize_t tun_write(int fd, const uint8_t *packet, size_t len);
+
+int tun_lower_privileges(void);
 
 int tun_drop_privileges(void);
 

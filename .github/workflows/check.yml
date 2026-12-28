@@ -12,3 +12,10 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y clang libclang-dev clang-format pkg-config libsodium-dev
       - run: rustup default 1.94.0 && rustup component add clippy rustfmt
       - run: make check format-check
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install libsodium pkg-config librsvg
+      - run: rustup default 1.94.0 && rustup component add clippy
+      - run: make all test core-check rust pkg

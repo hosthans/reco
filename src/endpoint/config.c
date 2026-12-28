@@ -174,7 +174,12 @@ enum config_result config_parse(int argc, char **argv, struct tunnel_config *con
     unsigned long number = 0;
     int option;
 
+#ifdef __APPLE__
+    optreset = 1;
+    optind = 1;
+#else
     optind = 0;
+#endif
     while ((option = getopt_long(argc, argv, "", options, NULL)) != -1) {
         bool ok = true;
         switch (option) {

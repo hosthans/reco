@@ -2,26 +2,47 @@ CC      ?= cc
 MODE    ?= debug
 BUILD   := build/$(MODE)
 
+OS      := $(shell uname -s)
+
 SODIUM_CFLAGS := $(shell pkg-config --cflags libsodium)
-SODIUM_LIBS   := $(shell pkg-config --libs libsodium)
+ifeq ($(OS),Darwin)
+  SODIUM_LIBS := $(shell pkg-config --variable=libdir libsodium)/libsodium.a
+else
+  SODIUM_LIBS := $(shell pkg-config --libs libsodium)
+endif
 
 WARN     := -Wall -Wextra -Werror -Wshadow -Wconversion -Wvla -Wstrict-prototypes -Wmissing-prototypes
 CFLAGS   := -std=c17 $(WARN) -Iinclude -Isrc -fPIC -fvisibility=hidden $(SODIUM_CFLAGS)
-APPFLAGS := -D_GNU_SOURCE
+ifeq ($(OS),Darwin)
+  APPFLAGS := -D_DARWIN_C_SOURCE
+else
+  APPFLAGS := -D_GNU_SOURCE
+endif
 
 ifeq ($(MODE),debug)
   OPT := -O1 -g3 -fno-omit-frame-pointer -fsanitize=address,undefined
 else ifeq ($(MODE),release)
   OPT := -O2 -g -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -fstack-protector-strong
-  LDFLAGS += -Wl,-z,relro,-z,now
+  ifneq ($(OS),Darwin)
+    LDFLAGS += -Wl,-z,relro,-z,now
+  endif
 else
   $(error MODE must be debug or release)
 endif
 
 CORE_SRC := $(wildcard src/core/*.c src/core/*/*.c)
-PLATFORM_SRC := $(wildcard src/platform/*.c)
+ifeq ($(OS),Darwin)
+  PLATFORM_SRC := $(filter-out %_linux.c,$(wildcard src/platform/*.c))
+else
+  PLATFORM_SRC := $(filter-out %_macos.c,$(wildcard src/platform/*.c))
+endif
 APP_SRC  := $(PLATFORM_SRC) $(wildcard src/endpoint/*.c)
 RELAY_SRC := $(wildcard src/relay/*.c)
+PROGRAMS := $(BUILD)/reco $(BUILD)/reco-relay
+ifeq ($(OS),Darwin)
+  RELAY_SRC := $(filter-out %/main.c,$(RELAY_SRC))
+  PROGRAMS := $(BUILD)/reco
+endif
 TEST_SRC := $(wildcard tests/unit/test_*.c)
 FUZZ_SRC := $(wildcard fuzz/fuzz_*.c)
 CORE_OBJ := $(CORE_SRC:%.c=$(BUILD)/%.o)
@@ -32,17 +53,17 @@ APP_LIB  := $(filter-out %/main.o,$(APP_OBJ) $(RELAY_OBJ))
 TESTS    := $(TEST_SRC:tests/unit/%.c=$(BUILD)/%)
 FUZZERS  := $(FUZZ_SRC:fuzz/%.c=build/fuzz/%)
 
-.PHONY: all gui test lab-check rust check release fuzz core-check format format-check hooks clean dist installer portable help
+.PHONY: all gui test lab-check rust check pkg release fuzz core-check format format-check hooks clean dist installer portable help
 .DEFAULT_GOAL := all
 
-all: $(BUILD)/reco $(BUILD)/reco-relay $(BUILD)/libreco.a $(BUILD)/libreco.so compile_commands.json ## build app and library (default)
+all: $(PROGRAMS) $(BUILD)/libreco.a $(BUILD)/libreco.so compile_commands.json ## build app and library (default)
 
 $(BUILD)/%.o: %.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(if $(filter-out src/core/%,$<),$(APPFLAGS)) $(OPT) -MMD -MP -c $< -o $@
 
 $(BUILD)/libreco.a: $(CORE_OBJ)
-	$(AR) rcsD $@ $^
+	$(AR) $(if $(filter Darwin,$(OS)),rcs,rcsD) $@ $^
 
 $(BUILD)/libreco.so: $(CORE_OBJ)
 	$(CC) -shared $(OPT) $(LDFLAGS) $^ $(SODIUM_LIBS) -o $@
@@ -89,6 +110,11 @@ dist: ## release archive in build/, with window and install script
 portable: ## the installer built in Ubuntu 22.04, runs on other distributions too
 	packaging/build-portable.sh
 
+pkg: ## installer for macOS: build/reco-VERSION-macos-ARCH.dmg
+	$(MAKE) MODE=release build/release/reco
+	cd rust && cargo build --release -p reco-gui --bin reco-gui
+	packaging/macos/build-pkg.sh $(VERSION)
+
 installer: dist ## one file that installs reco: build/reco-VERSION-linux-ARCH.run
 	cat packaging/run-header.sh build/$(DIST).tar.gz > build/$(DIST).run
 	chmod +x build/$(DIST).run
@@ -97,7 +123,7 @@ installer: dist ## one file that installs reco: build/reco-VERSION-linux-ARCH.ru
 
 FORBIDDEN := socket|bind|connect|listen|accept4?|send|sendto|sendmsg|recv|recvfrom|recvmsg|epoll_.*|poll|select|ioctl|open|open64|fopen|fopen64|time|clock_gettime|gettimeofday|sleep|usleep|nanosleep|printf|puts|exit|abort
 core-check: $(CORE_OBJ) ## check that src/core uses no operating system functions
-	@bad=$$(nm -u $(CORE_OBJ) | awk '{print $$NF}' | sed 's/@.*//' | grep -xE '$(FORBIDDEN)' | sort -u); \
+	@bad=$$(nm -u $(CORE_OBJ) | awk '{print $$NF}' | sed -e 's/@.*//' $(if $(filter Darwin,$(OS)),-e 's/^_//') | grep -xE '$(FORBIDDEN)' | sort -u); \
 	if [ -n "$$bad" ]; then echo "src/core must not use:" $$bad; exit 1; fi; echo "core-check: ok"
 
 check: all test core-check rust ## everything, run this before every commit
@@ -106,8 +132,8 @@ fuzz: $(FUZZERS) ## build all fuzzers (needs clang)
 	@$(if $(FUZZERS),echo "Run for example: $(firstword $(FUZZERS)) -max_len=1500 -max_total_time=60",echo "No fuzzers yet, see fuzz/README.md")
 
 # fuzzers that reach into the relay or the endpoint need their sources too
-FUZZ_EXTRA_fuzz_relay    := src/relay/relay.c src/relay/pairing.c src/relay/cookie.c src/platform/log_linux.c
-FUZZ_EXTRA_fuzz_endpoint := src/endpoint/handler.c src/endpoint/pairing.c src/endpoint/access.c src/platform/log_linux.c
+FUZZ_EXTRA_fuzz_relay    := src/relay/relay.c src/relay/pairing.c src/relay/cookie.c src/platform/log.c
+FUZZ_EXTRA_fuzz_endpoint := src/endpoint/handler.c src/endpoint/pairing.c src/endpoint/access.c src/platform/log.c
 build/fuzz/fuzz_relay: $(FUZZ_EXTRA_fuzz_relay)
 build/fuzz/fuzz_endpoint: $(FUZZ_EXTRA_fuzz_endpoint)
 

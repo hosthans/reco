@@ -47,6 +47,7 @@ pub struct State {
     pub peer: Option<String>,
     pub relay: RelayState,
     pub no_network_device: bool,
+    pub device: Option<String>,
 }
 
 impl State {
@@ -65,6 +66,7 @@ impl State {
             }
             "paired" | "rejected" => self.approve = None,
             "fingerprint" => self.fingerprint = value_of(),
+            "device" => self.device = value_of(),
             "code-needed" => self.code_needed = true,
             "relay-state" => {
                 self.relay = match value {

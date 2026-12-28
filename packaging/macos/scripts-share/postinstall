@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+"/Library/Application Support/reco/reco-share" off >/dev/null
+"/Library/Application Support/reco/reco-share" on

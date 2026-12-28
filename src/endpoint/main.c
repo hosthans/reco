@@ -1,11 +1,18 @@
 #include "endpoint/config.h"
 #include "endpoint/tunnel.h"
+#include "platform/tun.h"
 #include "reco/reco.h"
 
 #include <stdio.h>
 #include <string.h>
 
 int main(int argc, char **argv) {
+    int lowered = tun_lower_privileges();
+    if (lowered != 0) {
+        fprintf(stderr, "reco: cannot lower privileges: %s\n", strerror(-lowered));
+        return 1;
+    }
+
     if (argc == 2 && strcmp(argv[1], "--version") == 0) {
         printf("reco %s\n", reco_version());
         return 0;
