@@ -61,7 +61,7 @@ mod native {
 
     pub fn start(context: &Context) -> Option<Tray> {
         let png: &[u8] = if cfg!(target_os = "macos") {
-            include_bytes!("../../../packaging/icons/mark.png")
+            include_bytes!("../../../packaging/icons/tray-macos.png")
         } else {
             include_bytes!("../../../packaging/icons/tray.png")
         };
