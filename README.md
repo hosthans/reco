@@ -1,21 +1,58 @@
-# reco
+<p align="center">
+  <img src="packaging/icons/reco.png" alt="reco logo" width="128">
+</p>
+
+<h1 align="center">reco</h1>
 
 reco is an open source project for **encrypted tunnels between two computers through a relay server**.
 Neither side learns the IP address of the other, and the relay cannot read the traffic. Use it for Remote
 Desktop, file shares and other programs, also for devices in the network of the host.
 
-> Early version for Linux, macOS and Windows. No second person has reviewed the cryptography.
+> Early version for Linux, macOS and Windows. No second person has reviewed the cryptography, see the [disclaimer](#disclaimer).
 > Build for Windows and macOS was built with LLMs and was reviewed by hosthans. 
 
 ## Install
 
-Download the `.run` file from the releases and start it:
+Download the file for your system from [Releases](https://github.com/hosthans/reco/releases). The installers
+bring everything reco needs.
+
+| System | File | Requirements |
+| --- | --- | --- |
+| Linux | `reco-VERSION-linux-x86_64.run` | x86_64, glibc 2.35 or newer, systemd |
+| macOS | `reco-VERSION-macos-arm64.dmg` | macOS 12 or newer, Apple Silicon |
+| Windows | `reco-VERSION-windows-x86_64-setup.exe` | Windows 10 or 11, 64-bit |
+
+The server (relay) runs on Linux only.
+
+### Linux
 
 ```bash
 sh reco-0.2.1-linux-x86_64.run                    # computer: a window guides you
 sh reco-0.2.1-linux-x86_64.run relay my-server    # server: needs UDP port 51820 open
 sh reco-0.2.1-linux-x86_64.run uninstall
 ```
+
+### macOS
+
+Open the disk image and then **Install reco**. The package is not signed by Apple: after a download, allow it
+in System Settings, Privacy & Security. Start reco from the Applications folder. **Uninstall reco** in the same
+disk image removes it, keys stay.
+
+- Under **Customize** you can let the client reach devices in the network of a host (later:
+  `sudo reco-share on|off|status`).
+- With the firewall in stealth mode, a Mac host answers no ping from the client and forwards none. Other
+  connections work.
+
+### Windows
+
+Run the setup file. It is not signed, so SmartScreen asks first (**More info**, **Run anyway**). It installs
+the programs, the tunnel driver Wintun and the reco service, which creates the tunnel so that the window needs
+no administrator rights. Remove reco under Installed apps.
+
+- Under components you can let the client reach devices in the network of a host (later, as administrator:
+  `reco share on|off|status`). This uses Windows NAT, which not every edition has.
+- Keys stay in `%ProgramData%\reco`. The service creates them, so `--state` names a set of keys there and does
+  not move them. Besides administrators, only the user who installed reco may use it.
 
 ## Use
 
@@ -26,38 +63,26 @@ sh reco-0.2.1-linux-x86_64.run uninstall
 
 The host is `10.77.0.1`, the client `10.77.0.2`. `sudo reco-relay help` lists the server commands.
 
-## macOS
+The icon in the task bar or menu bar opens and minimizes the window. Closing the window only minimizes it, the
+connection stays; **Quit** in the menu of the icon ends reco. A Linux desktop without support for such icons
+shows none, and closing ends reco.
 
-Host and client work as on Linux. The server (relay) needs Linux.
+## Release notes
 
-Open `reco-VERSION-macos-arm64.dmg` and then **Install reco**. Under **Customize** you can let the client reach
-devices in the network of a host (later: `sudo reco-share on|off|status`). Start reco from the Applications
-folder. **Uninstall reco** in the same disk image removes it, keys stay.
+| Version | Date | Changes |
+| --- | --- | --- |
+| 0.2.1 | 2026-12-29 | New logo, icon in the task bar or menu bar |
+| 0.2.0 | 2026-12-28 | Host and client for Windows and macOS, installers for all three systems |
+| 0.1.0 | 2026-12-27 | First release: encrypted tunnel through a relay, Linux |
 
-If the macOS firewall runs in stealth mode, a Mac host answers no ping from the client and forwards none.
-Other connections work.
+Details: [CHANGELOG.md](CHANGELOG.md).
 
-The package is not signed by Apple yet: after a download, allow it in System Settings, Privacy & Security.
+## Disclaimer
 
-To build it: `brew install libsodium pkg-config`, then
-
-```bash
-make pkg
-```
-
-## Windows
-
-Host and client work as on Linux, on 64-bit Windows 10 or 11. The server (relay) needs Linux.
-
-Run `reco-VERSION-windows-x86_64-setup.exe`. It installs the programs, the tunnel driver Wintun and the reco
-service, which creates the tunnel so that the window needs no administrator rights. Under components you can
-let the client reach devices in the network of a host (later, as administrator: `reco share on|off|status`).
-Sharing uses Windows NAT, which not every edition has. It follows the computer into other networks.
-
-Keys stay in `%ProgramData%\reco`. The service creates them, so `--state` there names a set of keys and does not
-move them into that directory. Besides administrators, only the user who installed reco may use it.
-
-The installer is not signed: Windows SmartScreen asks before it starts.
+reco is provided "as is", without warranty of any kind. You use it at your own risk. The authors are not
+liable for any damage, data loss or security incident that results from its use, as far as the law permits.
+The cryptography has not been independently reviewed: do not rely on reco to protect critical systems or
+sensitive data. Only connect computers and networks that you are allowed to access.
 
 ## Develop
 
@@ -69,5 +94,6 @@ Needs a C compiler, libsodium, pkg-config and Rust.
 | `make check` | run the tests |
 | `make lab-check` | test the tunnel between virtual computers |
 | `make portable` | build the installer in an Ubuntu system |
+| `make pkg` | build the macOS installer (needs `brew install libsodium pkg-config`) |
 
 How it works: [protocol](docs/protocol.md). Rules for changes: [CONTRIBUTING.md](CONTRIBUTING.md).

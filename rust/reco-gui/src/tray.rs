@@ -97,11 +97,10 @@ mod native {
             .with_tooltip("reco")
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false);
-        let builder = if cfg!(target_os = "macos") {
-            builder.with_icon_templated(icon)
-        } else {
-            builder.with_icon(icon)
-        };
+        #[cfg(target_os = "macos")]
+        let builder = builder.with_icon_templated(icon);
+        #[cfg(not(target_os = "macos"))]
+        let builder = builder.with_icon(icon);
         builder.build().ok()
     }
 }
