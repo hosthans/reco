@@ -6,7 +6,7 @@ use std::{ffi::OsString, path::PathBuf, sync::Arc};
 use eframe::egui::{self, RichText};
 use reco_gui::{
     process::{Process, Wake},
-    widgets::{GREEN, GREY, RED, apply_theme, card, primary, secondary, title},
+    widgets::{GREEN, GREY, RED, app_icon, apply_theme, card, primary, secondary, title},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -217,7 +217,9 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([640.0, 520.0]),
+        viewport: egui::ViewportBuilder::default()
+            .with_icon(app_icon())
+            .with_inner_size([640.0, 520.0]),
         wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
             present_mode: eframe::wgpu::PresentMode::AutoNoVsync,
             ..Default::default()

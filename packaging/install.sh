@@ -140,7 +140,7 @@ install_endpoint() { # share user
     # the only special right: create the network device, given up right after that
     setcap cap_net_admin+ep "$BINDIR/reco"
     install -Dm755 "$HERE/reco-share" "$BINDIR/reco-share"
-    mkdir -p /etc/systemd/system "$PREFIX/share/applications" "$PREFIX/share/icons/hicolor/scalable/apps"
+    mkdir -p /etc/systemd/system "$PREFIX/share/applications" "$PREFIX/share/icons/hicolor/512x512/apps"
     unit reco-share.service /etc/systemd/system/reco-share.service
     install -Dm755 "$SELF" "$PREFIX/share/reco/install.sh"
     if [ -x "$GUI" ] && ldd "$GUI" 2>&1 | grep -q 'not found'; then
@@ -149,7 +149,8 @@ install_endpoint() { # share user
     elif [ -x "$GUI" ]; then
         install -Dm755 "$GUI" "$BINDIR/reco-gui"
         unit reco.desktop "$PREFIX/share/applications/reco.desktop"
-        install -Dm644 "$HERE/reco.svg" "$PREFIX/share/icons/hicolor/scalable/apps/reco.svg"
+        install -Dm644 "$HERE/reco.png" "$PREFIX/share/icons/hicolor/512x512/apps/reco.png"
+        rm -f "$PREFIX/share/icons/hicolor/scalable/apps/reco.svg"
     fi
     systemctl daemon-reload
 
@@ -210,7 +211,8 @@ uninstall() {
     systemctl daemon-reload || true
     rm -f "$BINDIR/reco" "$BINDIR/reco-gui" "$BINDIR/reco-relay" "$BINDIR/reco-share" \
         "$PREFIX/share/applications/reco.desktop" \
-        "$PREFIX/share/icons/hicolor/scalable/apps/reco.svg" "$PREFIX/share/reco/install.sh"
+        "$PREFIX/share/icons/hicolor/scalable/apps/reco.svg" \
+        "$PREFIX/share/icons/hicolor/512x512/apps/reco.png" "$PREFIX/share/reco/install.sh"
     echo "reco is removed. Keys and settings stay in ~/.config and /var/lib/reco-relay."
 }
 

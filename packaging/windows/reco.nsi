@@ -9,6 +9,8 @@ RequestExecutionLevel admin
 
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\reco"
 
+!define MUI_ICON "..\icons\reco.ico"
+!define MUI_UNICON "..\icons\reco.ico"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
@@ -37,6 +39,7 @@ Section "reco" SecMain
     SectionIn RO
     SetRegView 64
     ; a running service keeps its program open
+    nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /f /im reco-gui.exe'
     nsExec::ExecToLog '"$SYSDIR\sc.exe" stop reco'
     Sleep 2000
     SetOutPath "$INSTDIR"
@@ -56,6 +59,7 @@ Section "reco" SecMain
     SetShellVarContext all
     CreateShortcut "$SMPROGRAMS\reco.lnk" "$INSTDIR\reco-gui.exe"
     WriteRegStr HKLM "${UNINSTALL}" "DisplayName" "reco"
+    WriteRegStr HKLM "${UNINSTALL}" "DisplayIcon" "$INSTDIR\reco-gui.exe"
     WriteRegStr HKLM "${UNINSTALL}" "DisplayVersion" "${VERSION}"
     WriteRegStr HKLM "${UNINSTALL}" "UninstallString" '"$INSTDIR\uninstall.exe"'
 SectionEnd
@@ -75,6 +79,7 @@ SectionEnd
 
 Section "Uninstall"
     SetRegView 64
+    nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /f /im reco-gui.exe'
     nsExec::ExecToLog '"$INSTDIR\reco.exe" share off'
     nsExec::ExecToLog '"$INSTDIR\reco.exe" service-remove'
     nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="reco tunnel"'

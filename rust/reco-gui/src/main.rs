@@ -4,13 +4,14 @@ use std::{ffi::OsString, path::Path, path::PathBuf, sync::Arc};
 
 use eframe::egui::{self, RichText};
 use reco_gui::widgets::{
-    ACCENT, GREEN, GREY, RED, YELLOW, apply_theme, card, copy_box, input, primary, secondary,
-    status_row, title,
+    ACCENT, GREEN, GREY, RED, YELLOW, app_icon, apply_theme, card, copy_box, input, load_mark,
+    mark, primary, secondary, status_row, title,
 };
 use reco_gui::{
     link, networks,
     process::{Process, RelayState, Stored, Wake, bin_dir, program_exists, stored},
     system::{forwarding_is_on, traffic},
+    tray,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -20,6 +21,8 @@ enum Tab {
 }
 
 struct App {
+    mark: egui::TextureHandle,
+    tray: Option<tray::Tray>,
     tab: Tab,
     data: PathBuf,
     host: Process,
@@ -142,7 +145,7 @@ fn status_panel(
 }
 
 impl App {
-    fn new() -> Self {
+    fn new(context: &egui::Context) -> Self {
         let data = data_dir();
         let host_stored = stored(&data.join("host"));
         let client_stored = stored(&data.join("client"));
@@ -154,6 +157,8 @@ impl App {
         let host_networks = networks::load(&data.join("host/networks"));
         let client_networks = networks::load(&data.join("client/networks"));
         Self {
+            mark: load_mark(context),
+            tray: tray::start(context),
             tab,
             data,
             host: Process::default(),
@@ -469,6 +474,7 @@ impl App {
 
     fn header(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            mark(ui, &self.mark, 26.0);
             ui.label(RichText::new("reco").size(26.0).strong());
             ui.label(RichText::new("encrypted tunnel").color(GREY));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -598,6 +604,12 @@ fn network_hint(ui: &mut egui::Ui, process: &Process) {
 }
 
 impl eframe::App for App {
+    fn logic(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.tray.is_some() {
+            tray::keep_running(context);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.draw(ui);
     }
@@ -612,6 +624,7 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_icon(app_icon())
             .with_inner_size([720.0, 640.0])
             .with_min_inner_size([480.0, 420.0]),
         // Waiting for the screen blocks a hidden window on Wayland, which then "does not respond".
@@ -619,6 +632,16 @@ fn main() -> eframe::Result {
             present_mode: eframe::wgpu::PresentMode::AutoNoVsync,
             ..Default::default()
         },
+        // Wayland cannot bring a minimized window back, XWayland can.
+        #[cfg(target_os = "linux")]
+        event_loop_builder: std::env::var_os("DISPLAY").map(|_| {
+            use winit::platform::x11::EventLoopBuilderExtX11;
+            Box::new(
+                |builder: &mut eframe::EventLoopBuilder<eframe::UserEvent>| {
+                    builder.with_x11();
+                },
+            ) as eframe::EventLoopBuilderHook
+        }),
         ..Default::default()
     };
     eframe::run_native(
@@ -626,7 +649,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|context| {
             apply_theme(&context.egui_ctx);
-            Ok(Box::new(App::new()))
+            Ok(Box::new(App::new(&context.egui_ctx)))
         }),
     )
 }

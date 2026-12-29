@@ -1,8 +1,10 @@
 //! Look of the window: colours, cards, buttons and the parts that show text.
 
+use std::sync::Arc;
+
 use eframe::egui::{
-    self, Button, Color32, CornerRadius, FontId, Frame, Margin, Response, RichText, Stroke,
-    TextStyle, Ui,
+    self, Button, Color32, ColorImage, CornerRadius, FontId, Frame, Margin, Response, RichText,
+    Stroke, TextStyle, TextureHandle, TextureOptions, Ui,
 };
 
 pub const ACCENT: Color32 = Color32::from_rgb(64, 112, 214);
@@ -59,6 +61,32 @@ pub fn card(ui: &mut Ui, highlight: Option<Color32>, content: impl FnOnce(&mut U
             ui.set_width(ui.available_width());
             content(ui);
         });
+}
+
+pub fn app_icon() -> Arc<egui::IconData> {
+    let png: &[u8] = if cfg!(target_os = "macos") {
+        include_bytes!("../../../packaging/icons/reco-macos.png")
+    } else {
+        include_bytes!("../../../packaging/icons/reco.png")
+    };
+    Arc::new(eframe::icon_data::from_png_bytes(png).unwrap_or_default())
+}
+
+pub fn load_mark(context: &egui::Context) -> TextureHandle {
+    let png = include_bytes!("../../../packaging/icons/mark.png");
+    let icon = eframe::icon_data::from_png_bytes(png).unwrap_or_default();
+    let size = [icon.width as usize, icon.height as usize];
+    let image = ColorImage::from_rgba_unmultiplied(size, &icon.rgba);
+    context.load_texture("mark", image, TextureOptions::LINEAR)
+}
+
+pub fn mark(ui: &mut Ui, texture: &TextureHandle, height: f32) {
+    let tint = ui.visuals().strong_text_color();
+    ui.add(
+        egui::Image::new(texture)
+            .fit_to_exact_size(texture.size_vec2() * (height / texture.size_vec2().y))
+            .tint(tint),
+    );
 }
 
 pub fn title(ui: &mut Ui, title: &str, explanation: &str) {

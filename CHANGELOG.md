@@ -4,6 +4,16 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions: [SemVer](https
 
 ## Unreleased
 
+## 0.2.1 - 2026-12-29
+
+### Added
+
+- Icon in the task bar or menu bar that opens and minimizes the window; closing the window minimizes it
+
+### Changed
+
+- New logo as app icon on Linux, macOS and Windows and in the window
+
 ## 0.2.0 - 2026-12-28
 
 ### Added

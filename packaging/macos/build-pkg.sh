@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds build/reco-VERSION-macos-ARCH.dmg with the installer and the uninstaller.
-# Needs a release build (make pkg does that) and rsvg-convert (brew install librsvg).
+# Needs a release build (make pkg does that) and sips, which is part of macOS.
 set -eu
 cd "$(dirname "$0")/../.."
 
@@ -22,9 +22,10 @@ mkdir -p "$app/MacOS" "$app/Resources" "$support" "$work/root/Library/LaunchDaem
 install -m 755 build/release/reco rust/target/release/reco-gui "$app/MacOS"
 fill $src/Info.plist >"$app/Info.plist"
 for size in 16 32 128 256 512; do
-    rsvg-convert -w $size -h $size packaging/reco.svg -o "$work/icon.iconset/icon_${size}x$size.png"
-    rsvg-convert -w $((size * 2)) -h $((size * 2)) packaging/reco.svg \
-        -o "$work/icon.iconset/icon_${size}x$size@2x.png"
+    sips -z $size $size packaging/icons/reco-macos.png \
+        --out "$work/icon.iconset/icon_${size}x$size.png" >/dev/null
+    sips -z $((size * 2)) $((size * 2)) packaging/icons/reco-macos.png \
+        --out "$work/icon.iconset/icon_${size}x$size@2x.png" >/dev/null
 done
 iconutil -c icns "$work/icon.iconset" -o "$app/Resources/reco.icns"
 install -m 755 $src/reco-share "$support"

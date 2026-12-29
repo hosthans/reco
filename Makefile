@@ -101,7 +101,7 @@ dist: ## release archive in build/, with window and install script
 	cd rust && cargo build --release -p reco-gui
 	rm -rf build/$(DIST) && mkdir -p build/$(DIST)/bin
 	install -m755 build/release/reco build/release/reco-relay rust/target/release/reco-gui rust/target/release/reco-setup build/$(DIST)/bin
-	cp packaging/install.sh packaging/reco-relay.service packaging/reco.desktop packaging/reco-share packaging/reco-share.service packaging/reco.svg build/$(DIST)
+	cp packaging/install.sh packaging/reco-relay.service packaging/reco.desktop packaging/reco-share packaging/reco-share.service packaging/icons/reco.png build/$(DIST)
 	cp README.md CHANGELOG.md build/$(DIST)
 	tar -C build --owner=0 --group=0 -czf build/$(DIST).tar.gz $(DIST)
 	cd build && sha256sum $(DIST).tar.gz > $(DIST).tar.gz.sha256
