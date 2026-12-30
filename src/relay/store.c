@@ -152,3 +152,36 @@ int store_read_invite(const char *path, struct code *code, uint64_t *until_wall_
     sodium_memzero(content, sizeof content);
     return result;
 }
+
+bool store_parse_port(const char *text, uint16_t *port) {
+    size_t len = strspn(text, "0123456789");
+    if (len == 0 || len > 5 || text[len] != '\0') {
+        return false;
+    }
+    unsigned long value = strtoul(text, NULL, 10);
+    if (value < STORE_LOWEST_PORT || value > UINT16_MAX) {
+        return false;
+    }
+    *port = (uint16_t)value;
+    return true;
+}
+
+int store_write_port(const char *path, uint16_t port) {
+    char text[8];
+    snprintf(text, sizeof text, "%u\n", (unsigned)port);
+    return state_write(path, text);
+}
+
+int store_read_port(const char *path, uint16_t *port) {
+    char text[16];
+    int result = state_read(path, text, sizeof text);
+    if (result == -ENOENT) {
+        *port = STORE_DEFAULT_PORT;
+        return 0;
+    }
+    if (result != 0) {
+        return result;
+    }
+    text[strcspn(text, "\n")] = '\0';
+    return store_parse_port(text, port) ? 0 : -EINVAL;
+}

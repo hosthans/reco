@@ -107,6 +107,7 @@ struct relay {
     uint8_t cookie_secret[RELAY_COOKIE_SECRET_SIZE];
     bool has_cookie_secret;
     struct relay_join join;
+    bool invite_used;
     struct relay_offer offers[RELAY_MAX_OFFERS];
     bool changed;
 };

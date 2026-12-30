@@ -53,7 +53,7 @@ APP_LIB  := $(filter-out %/main.o,$(APP_OBJ) $(RELAY_OBJ))
 TESTS    := $(TEST_SRC:tests/unit/%.c=$(BUILD)/%)
 FUZZERS  := $(FUZZ_SRC:fuzz/%.c=build/fuzz/%)
 
-.PHONY: all gui test lab-check rust check pkg release fuzz core-check format format-check hooks clean dist installer portable help
+.PHONY: all gui test weaknesses lab-check rust check pkg release fuzz fuzz-check core-check format format-check hooks clean dist installer portable help
 .DEFAULT_GOAL := all
 
 all: $(PROGRAMS) $(BUILD)/libreco.a $(BUILD)/libreco.so compile_commands.json ## build app and library (default)
@@ -78,7 +78,14 @@ $(BUILD)/test_%: $(BUILD)/tests/unit/test_%.o $(APP_LIB) $(BUILD)/libreco.a
 	$(CC) $(OPT) $(LDFLAGS) $^ $(SODIUM_LIBS) -o $@
 
 test: $(TESTS) ## run the C tests with AddressSanitizer and UBSan
-	@failed=0; for t in $(TESTS); do ./$$t || failed=1; done; exit $$failed
+	@failed=0; for t in $(TESTS); do UBSAN_OPTIONS=halt_on_error=1 ./$$t || failed=1; done; exit $$failed
+
+$(BUILD)/weaknesses: tests/attack/weaknesses.c tests/unit/storm.h tests/unit/world.h $(APP_LIB) $(BUILD)/libreco.a
+	$(CC) $(CFLAGS) $(APPFLAGS) -Itests/unit $(OPT) $(LDFLAGS) $(filter-out %.h,$^) $(SODIUM_LIBS) -o $@
+
+weaknesses: all $(BUILD)/weaknesses ## show weaknesses and limits, fails while a fixable one remains
+	@found=0; $(BUILD)/weaknesses 2>/dev/null || found=1; \
+	if [ -x $(BUILD)/reco-relay ]; then tests/attack/invite_lost.sh $(BUILD) || found=1; fi; exit $$found
 
 lab-check: all ## test the tunnel between three virtual computers
 	tests/lab/lab.sh check
@@ -136,12 +143,21 @@ FUZZ_EXTRA_fuzz_relay    := src/relay/relay.c src/relay/pairing.c src/relay/cook
 FUZZ_EXTRA_fuzz_endpoint := src/endpoint/handler.c src/endpoint/pairing.c src/endpoint/access.c src/platform/log.c
 build/fuzz/fuzz_relay: $(FUZZ_EXTRA_fuzz_relay)
 build/fuzz/fuzz_endpoint: $(FUZZ_EXTRA_fuzz_endpoint)
+FUZZ_EXTRA_fuzz_world := $(sort $(FUZZ_EXTRA_fuzz_relay) $(FUZZ_EXTRA_fuzz_endpoint))
+build/fuzz/fuzz_world: $(FUZZ_EXTRA_fuzz_world) $(wildcard tests/unit/*.h)
+FUZZ_EXTRA_fuzz_service_request := src/platform/service_request.c
+build/fuzz/fuzz_service_request: $(FUZZ_EXTRA_fuzz_service_request)
 
 build/fuzz/%: fuzz/%.c $(CORE_SRC) $(wildcard include/reco/*.h src/core/*.h src/core/*/*.h)
 	@mkdir -p $(@D)
-	clang -std=c17 $(APPFLAGS) -Iinclude -Isrc $(SODIUM_CFLAGS) -O1 -g -fsanitize=fuzzer,address,undefined $< $(FUZZ_EXTRA_$*) $(CORE_SRC) $(SODIUM_LIBS) -o $@
+	clang -std=c17 $(APPFLAGS) -Iinclude -Isrc $(SODIUM_CFLAGS) -O1 -g -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined $< $(FUZZ_EXTRA_$*) $(CORE_SRC) $(SODIUM_LIBS) -o $@
 
-C_FILES = $(wildcard include/reco/*.h src/*/*.[ch] src/core/*/*.[ch] tests/unit/*.[ch] fuzz/*.c)
+FUZZ_SECONDS ?= 60
+fuzz-check: $(FUZZERS) ## run every fuzzer for FUZZ_SECONDS
+	@for f in $(FUZZERS); do echo "$$f"; mkdir -p "$$f.corpus"; \
+	$$f -max_len=1500 -max_total_time=$(FUZZ_SECONDS) -close_fd_mask=3 -artifact_prefix="$$f-" "$$f.corpus" || exit 1; done
+
+C_FILES = $(wildcard include/reco/*.h src/*/*.[ch] src/core/*/*.[ch] tests/unit/*.[ch] tests/attack/*.c fuzz/*.c)
 format: ## format all C and Rust code
 	clang-format -i $(C_FILES)
 	cd rust && cargo fmt

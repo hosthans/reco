@@ -55,6 +55,23 @@ static void test_join(void) {
     CHECK(!world.relay.join.active);
 }
 
+static void test_only_an_answered_invite_is_used_up(void) {
+    struct world world;
+    set_up(&world);
+    join(&world, &invite);
+    CHECK(world.relay.invite_used);
+    world.relay.invite_used = false;
+    endpoint_start_offer(&world.host);
+    run(&world, 60000);
+    CHECK(!world.relay.invite_used);
+
+    struct code second = {.ticket = 4712, .secret = "M3NP7WXY"};
+    relay_invite(&world.relay, &second, world.now + RELAY_INVITE_MS);
+    run(&world, 60000);
+    CHECK(!world.relay.invite_used);
+    CHECK(world.relay.join.active);
+}
+
 static void test_join_with_wrong_code(void) {
     struct world world;
     set_up(&world);
@@ -238,6 +255,7 @@ static void test_pair_code_expires(void) {
 int main(void) {
     CHECK(reco_init() == RECO_OK);
     test_join();
+    test_only_an_answered_invite_is_used_up();
     test_join_with_wrong_code();
     test_pair_and_connect_without_a_second_code();
     test_wrong_pair_code_gives_a_new_one();

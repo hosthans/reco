@@ -19,7 +19,8 @@ Usage: sudo ./install.sh                          ask what to do
        sudo ./install.sh endpoint [--share] [--user NAME]
                                                   this computer as host or client;
                                                   --share: give access to devices in its network
-       sudo ./install.sh relay [name or address]  the server, as a systemd service
+       sudo ./install.sh relay [name or address] [port]
+                                                  the server, as a systemd service
        sudo ./install.sh uninstall                remove the programs, keys stay
 TEXT
     exit 1
@@ -187,14 +188,16 @@ install_relay() { # public name or empty
     install -Dm755 "$SELF" "$PREFIX/share/reco/install.sh"
     systemctl daemon-reload
     install -d -m700 -o reco-relay -g reco-relay /var/lib/reco-relay
+    [ -z "${2:-}" ] || "$BINDIR/reco-relay" port "$2" --state /var/lib/reco-relay
+    port=$(cat /var/lib/reco-relay/port 2>/dev/null || echo 51820)
     systemctl enable reco-relay
     systemctl restart reco-relay
     [ -z "$1" ] || "$BINDIR/reco-relay" address "$1"
     if firewall_is_on; then
-        ufw allow 51820/udp
-        echo "Firewall ufw: UDP port 51820 is now open."
+        ufw allow "$port/udp"
+        echo "Firewall ufw: UDP port $port is now open."
     else
-        echo "Make sure that UDP port 51820 is open, also at your provider."
+        echo "Make sure that UDP port $port is open, also at your provider."
     fi
     echo "The relay is running."
     echo "  sudo reco-relay invite NAME     add a host"
@@ -239,7 +242,9 @@ wizard() {
     2)
         printf 'Public name or IPv4 address of this server (empty: decide later): '
         read -r address || address=""
-        install_relay "$address"
+        printf 'UDP port (empty: keep the current one, 51820 at first): '
+        read -r port || port=""
+        install_relay "$address" "$port"
         ;;
     3) yes_no "Remove reco?" n && uninstall ;;
     *) fail "nothing chosen" ;;
@@ -268,8 +273,8 @@ endpoint)
     install_endpoint "$share" "$user"
     ;;
 relay)
-    [ $# -le 1 ] || usage
-    install_relay "${1:-}"
+    [ $# -le 2 ] || usage
+    install_relay "${1:-}" "${2:-}"
     ;;
 uninstall) uninstall ;;
 *) usage ;;

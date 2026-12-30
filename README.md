@@ -29,6 +29,7 @@ The server (relay) runs on Linux only.
 ```bash
 sh reco-0.2.1-linux-x86_64.run                    # computer: a window guides you
 sh reco-0.2.1-linux-x86_64.run relay my-server    # server: needs UDP port 51820 open
+sh reco-0.2.1-linux-x86_64.run relay my-server 40000  # or another port, 1024 to 65535
 sh reco-0.2.1-linux-x86_64.run uninstall
 ```
 
@@ -62,6 +63,10 @@ no administrator rights. Remove reco under Installed apps.
 4. On the host: allow the client. Later connections need the code that the host shows.
 
 The host is `10.77.0.1`, the client `10.77.0.2`. `sudo reco-relay help` lists the server commands.
+
+The relay uses UDP port 51820. `sudo reco-relay port 40000` changes it: restart the relay with
+`sudo systemctl restart reco-relay` and open the port in the firewall. Invites and links carry the port.
+Hosts and clients that are already paired keep the old one, so pair them again.
 
 The icon in the task bar or menu bar opens and minimizes the window. Closing the window only minimizes it, the
 connection stays; **Quit** in the menu of the icon ends reco. A Linux desktop without support for such icons

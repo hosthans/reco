@@ -39,6 +39,13 @@ ip netns add reco-relay
 ip -n reco-relay link set lo up
 computer host 192.0.2.2 192.0.2.1
 computer client 198.51.100.2 198.51.100.1
+computer attacker 203.0.113.2 203.0.113.1
+ip netns exec reco-attacker ip route add default via 203.0.113.1
+ip netns exec reco-relay sysctl -qw net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.default.rp_filter=0
+for link in to-host to-client to-attacker; do
+    ip netns exec reco-relay sysctl -qw "net.ipv4.conf.$link.rp_filter=0"
+done
+ATTACKER="ip netns exec reco-attacker"
 
 # a network behind the host: a shared device .50 and one that is not shared .51
 ip netns add reco-lan
@@ -68,6 +75,12 @@ code_in() { grep -oE '[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}' "$1" | head -1; }
 
 $RELAY "$BIN/reco-relay" --state "$TMP/relay" >"$TMP/relay.log" 2>&1 & RELAY_PID=$!
 wait_for "$TMP/relay.log" listening
+for link in host client; do
+    $RELAY tcpdump -Z root -i "to-$link" -U -w "$TMP/record-$link.pcap" udp port 51820 \
+        >"$TMP/record-$link.log" 2>&1 &
+    echo $! >"$TMP/record-$link.pid"
+done
+sleep 1
 $RELAY "$BIN/reco-relay" invite office --state "$TMP/relay" >"$TMP/invite.log" 2>&1
 $HOST "$BIN/reco" join 192.0.2.1:51820 "$(code_in "$TMP/invite.log")" --state "$TMP/h" >"$TMP/join.log" 2>&1
 result $? "host joins the relay"
@@ -139,6 +152,36 @@ done
 r=0
 $CLIENT ping -c 2 -W 1 192.168.77.51 >/dev/null 2>&1 && r=1
 result $r "a device that is not shared stays unreachable"
+
+for link in host client; do
+    kill "$(cat "$TMP/record-$link.pid")" && wait "$(cat "$TMP/record-$link.pid")" 2>/dev/null || true
+done
+rss() { awk '/VmRSS/{print $2}' "/proc/$RELAY_PID/status"; }
+before=$(rss)
+$RELAY tcpdump -Z root -i to-attacker -c 1 -w "$TMP/spoofed.pcap" 'src net 198.51.100.0/24' \
+    >"$TMP/spoofed.log" 2>&1 & SPOOF_PID=$!
+sleep 1
+r=0
+$ATTACKER timeout 120 python3 "$LAB_DIR/attack.py" 192.0.2.1 51820 \
+    "$TMP/record-host.pcap" "$TMP/record-client.pcap" >"$TMP/attack.log" 2>&1 || r=$?
+result $r "attack on the relay: recorded, changed, forged and random packets"
+r=0
+timeout 5 tail --pid="$SPOOF_PID" -f /dev/null || r=1
+kill "$SPOOF_PID" 2>/dev/null || true
+result $r "forged sender addresses did reach the relay"
+r=0
+[ "$(rss)" -lt $((before + 20000)) ] || r=1
+result $r "the relay does not grow under attack"
+r=0
+for _ in $(seq 60); do
+    $CLIENT ping -c 1 -W 1 10.77.0.1 >/dev/null 2>&1 && break
+    sleep 1
+done
+$CLIENT ping -c 3 -W 2 10.77.0.1 >"$TMP/after.log" 2>&1 || r=$?
+result $r "the tunnel works after the attack"
+r=0
+kill -0 "$CLIENT_PID" "$HOST_PID" "$RELAY_PID" || r=1
+result $r "relay, host and client are still running"
 
 admin status >"$TMP/status.log" 2>&1 && grep -q 'office .* MB' "$TMP/status.log"
 result $? "relay shows the open connection"

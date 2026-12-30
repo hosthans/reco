@@ -108,6 +108,28 @@ static void test_names_are_stored(void) {
     CHECK(unlink(path) == 0 && rmdir(dir) == 0);
 }
 
+static void test_the_port_is_stored(void) {
+    char dir[] = "/tmp/reco-port-XXXXXX";
+    CHECK(mkdtemp(dir) != NULL);
+    char path[64];
+    snprintf(path, sizeof path, "%s/port", dir);
+
+    uint16_t port = 0;
+    CHECK(store_read_port(path, &port) == 0 && port == STORE_DEFAULT_PORT);
+    CHECK(store_write_port(path, 40000) == 0);
+    CHECK(store_read_port(path, &port) == 0 && port == 40000);
+
+    const char *refused[] = {"", "0", "1023", "65536", "123456", "40000x", "-1", " 4000"};
+    for (size_t i = 0; i < sizeof refused / sizeof *refused; i++) {
+        CHECK(!store_parse_port(refused[i], &port));
+    }
+    CHECK(store_parse_port("1024", &port) && port == 1024);
+    CHECK(store_parse_port("65535", &port) && port == 65535);
+
+    unlink(path);
+    rmdir(dir);
+}
+
 int main(void) {
     CHECK(reco_init() == RECO_OK);
     test_list_and_status_show_names();
@@ -115,5 +137,6 @@ int main(void) {
     test_a_removed_client_is_gone_at_once();
     test_a_removed_host_takes_its_clients_with_it();
     test_names_are_stored();
+    test_the_port_is_stored();
     return TEST_RESULT();
 }

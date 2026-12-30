@@ -9,10 +9,16 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions: [SemVer](https
 ### Added
 
 - Icon in the task bar or menu bar that opens and minimizes the window; closing the window minimizes it
+- The UDP port of the relay can be changed: `reco-relay port`
 
 ### Changed
 
 - New logo as app icon on Linux, macOS and Windows and in the window
+
+### Fixed
+
+- A running relay no longer deletes a new invite after the first host has joined
+- The window shows the networks that a link brings and asks before it sends them to the host
 
 ## 0.2.0 - 2026-12-28
 

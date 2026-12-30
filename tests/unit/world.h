@@ -15,6 +15,8 @@
 
 struct world;
 typedef void (*tamper_function)(struct world *world, struct relay_output *packet);
+typedef void (*upload_function)(struct world *world, const struct endpoint *from,
+                                const struct endpoint_output *packet);
 
 struct queue {
     struct relay_output packets[QUEUE_SIZE];
@@ -34,6 +36,7 @@ struct world {
     bool types_code;
     struct queue queue;
     tamper_function tamper;
+    upload_function upload;
     struct relay_output recorded[14];
     struct endpoint_output first_init;
     struct endpoint_output last_control;
@@ -100,6 +103,9 @@ static inline void to_relay(struct world *world, const struct endpoint *from,
     }
     if (packet->data[0] == PACKET_CONTROL && from == &world->client) {
         world->last_control = *packet;
+    }
+    if (world->upload != NULL) {
+        world->upload(world, from, packet);
     }
     push(&world->queue, out,
          relay_handle(&world->relay, packet->data, packet->len, source, world->now, out));

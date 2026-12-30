@@ -49,6 +49,11 @@ pub fn parse(link: &str) -> Option<(&str, &str, Vec<String>)> {
     (shared.len() <= networks::MAX).then_some((relay, code, shared))
 }
 
+/// A link with networks needs the consent of a person, given for exactly this link.
+pub fn may_join(shared: &[String], agreed_link: &str, link: &str) -> bool {
+    shared.is_empty() || agreed_link == link.trim()
+}
+
 /// The same for the invite that `reco-relay invite` prints for a new host.
 pub fn parse_invite(link: &str) -> Option<(&str, &str)> {
     split(link, INVITE_SCHEME)
@@ -81,6 +86,20 @@ mod tests {
         let link = make("192.0.2.1:51820", "R8F2-K7QM-4TXR", &shared);
         assert_eq!(parse(&link).map(|parts| parts.2), Some(shared));
         assert_eq!(parse(&format!("{link},8.8.8.8")), None);
+    }
+
+    #[test]
+    fn networks_need_consent_for_this_link() {
+        let shared = vec!["192.168.1.1/32".to_string()];
+        let link = make("192.0.2.1:51820", "R8F2-K7QM-4TXR", &shared);
+        assert!(may_join(
+            &[],
+            "",
+            &make("192.0.2.1:51820", "R8F2-K7QM-4TXR", &[])
+        ));
+        assert!(!may_join(&shared, "", &link));
+        assert!(may_join(&shared, &link, &format!(" {link}\n")));
+        assert!(!may_join(&shared, &link, &format!("{link},10.0.0.1")));
     }
 
     #[test]

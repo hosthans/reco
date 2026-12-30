@@ -4,7 +4,7 @@ Version 0, may still change. Exact layouts are in `src/core`.
 
 ## Parts
 
-Client and host both connect to the relay over UDP (port 51820), never to each other. The relay is **not
+Client and host both connect to the relay over UDP (port 51820 unless the relay is set to another one), never to each other. The relay is **not
 trusted**: it forwards packets, but cannot read or change the tunnel.
 
 | Layer | Between | Protects |

@@ -45,6 +45,8 @@ size_t relay_handle_join(struct relay *relay, const struct packet_header *header
                                    data) != RECO_OK) {
             exchange_wipe(&join->exchange);
             return 0;
+        } else {
+            relay->invite_used = true;
         }
         return send_packet(out, from, join->exchange.reply, PACKET_EXCHANGE_SIZE);
     }

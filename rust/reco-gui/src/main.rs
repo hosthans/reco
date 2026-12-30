@@ -29,6 +29,7 @@ struct App {
     client: Process,
     invite: String,
     link: String,
+    agreed_link: String,
     connection_code: String,
     open_after_unpair: bool,
     test_mode: bool,
@@ -165,6 +166,7 @@ impl App {
             client: Process::default(),
             invite: String::new(),
             link: String::new(),
+            agreed_link: String::new(),
             connection_code: String::new(),
             open_after_unpair: false,
             test_mode: bin_dir().ends_with("build/debug"),
@@ -430,13 +432,19 @@ impl App {
             if !self.link.trim().is_empty() && target.is_none() {
                 ui.colored_label(RED, "This is not a reco link.");
             }
+            if idle && let Some((_, _, shared)) = &target {
+                ask_for_networks(ui, shared, &mut self.agreed_link, &self.link);
+            }
+            let agreed = target.as_ref().is_some_and(|(_, _, shared)| {
+                link::may_join(shared, &self.agreed_link, &self.link)
+            });
             if !idle && let Some(fingerprint) = &self.client.state.fingerprint {
                 ui.label("The host asks to allow this number:");
                 ui.label(RichText::new(fingerprint).monospace().size(24.0).strong());
             }
             ui.horizontal(|ui| {
                 if idle {
-                    if primary(ui, target.is_some(), "Join").clicked()
+                    if primary(ui, agreed, "Join").clicked()
                         && let Some((relay, code, shared)) = &target
                     {
                         self.client_networks.clone_from(shared);
@@ -445,6 +453,7 @@ impl App {
                         self.client
                             .start("reco", &args(&words, &state), Arc::clone(wake));
                         self.link.clear();
+                        self.agreed_link.clear();
                     }
                 } else if secondary(ui, true, "Cancel").clicked() {
                     self.client.stop();
@@ -535,6 +544,38 @@ impl App {
                         self.footer(ui);
                     });
             });
+    }
+}
+
+/// A link can name addresses whose traffic then goes to the host, so a person has to agree.
+fn ask_for_networks(ui: &mut egui::Ui, shared: &[String], agreed_link: &mut String, link: &str) {
+    if shared.is_empty() {
+        return;
+    }
+    ui.colored_label(
+        YELLOW,
+        "This link also wants these addresses to go through the host:",
+    );
+    for network in shared {
+        ui.monospace(network.trim_end_matches("/32"));
+    }
+    ui.label(
+        RichText::new(
+            "Your computer then reaches these addresses through the host instead of your own \
+             network. Agree only if you expect them.",
+        )
+        .color(GREY),
+    );
+    let mut agreed = agreed_link == link.trim();
+    if ui
+        .checkbox(&mut agreed, "Send these addresses to the host")
+        .changed()
+    {
+        *agreed_link = if agreed {
+            link.trim().to_string()
+        } else {
+            String::new()
+        };
     }
 }
 

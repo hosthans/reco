@@ -20,7 +20,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define RELAY_PORT 51820
 #define SERVICE_DIR "/var/lib/reco-relay"
 #define REQUEST_SIZE 128
 #define REQUEST_WORDS 3
@@ -54,6 +53,7 @@ struct relay_files {
     char list[STATE_PATH_SIZE];
     char invite[STATE_PATH_SIZE];
     char address[STATE_PATH_SIZE];
+    char port[STATE_PATH_SIZE];
     char control[STATE_PATH_SIZE];
 };
 
@@ -110,8 +110,9 @@ static void udp_receive(struct relay *relay, int udp) {
             load_invite(relay);
         }
         handle_packet(relay, udp, buf, (size_t)n, &from);
-        if (relay->join.exchange.answered) {
+        if (relay->invite_used) {
             state_delete(files.invite);
+            relay->invite_used = false;
         }
         save_changes(relay);
     }
@@ -159,8 +160,20 @@ static int watch(int ep, int fd) {
     return epoll_ctl(ep, EPOLL_CTL_ADD, fd, &event);
 }
 
+static bool load_port(uint16_t *port) {
+    int result = store_read_port(files.port, port);
+    if (result != 0) {
+        log_error("%s: %s", files.port, strerror(-result));
+    }
+    return result == 0;
+}
+
 static int relay_run(struct relay *relay) {
-    int udp = udp_open(RELAY_PORT);
+    uint16_t port = 0;
+    if (!load_port(&port)) {
+        return -1;
+    }
+    int udp = udp_open(port);
     if (udp < 0) {
         log_error("UDP socket: %s", strerror(-udp));
         return -1;
@@ -185,7 +198,7 @@ static int relay_run(struct relay *relay) {
         goto cleanup;
     }
 
-    log_info("relay listening on UDP port %d", RELAY_PORT);
+    log_info("relay listening on UDP port %u", (unsigned)port);
 
     for (;;) {
         struct epoll_event ready;
@@ -249,11 +262,9 @@ static bool prepare_files(const char *dir) {
     const struct {
         const char *name;
         char *path;
-    } all[] = {{"relay.key", files.key},
-               {"relay.list", files.list},
-               {"invite", files.invite},
-               {"address", files.address},
-               {"control.sock", files.control}};
+    } all[] = {{"relay.key", files.key}, {"relay.list", files.list},
+               {"invite", files.invite}, {"address", files.address},
+               {"port", files.port},     {"control.sock", files.control}};
     for (size_t i = 0; result == 0 && i < sizeof all / sizeof *all; i++) {
         result = state_path(dir, all[i].name, all[i].path, STATE_PATH_SIZE);
     }
@@ -327,15 +338,48 @@ static int set_address(const char *name) {
             return 1;
         }
     }
+    uint16_t port = 0;
+    if (!load_port(&port)) {
+        return 1;
+    }
     char host[HOST_SIZE];
     read_host(host, sizeof host);
-    printf("invites point to %s:%d\n", host, RELAY_PORT);
+    printf("invites point to %s:%u\n", host, (unsigned)port);
+    return 0;
+}
+
+static int set_port(const char *text) {
+    uint16_t port = 0;
+    if (text != NULL) {
+        if (!store_parse_port(text, &port)) {
+            fprintf(stderr, "give a UDP port from %d to %d\n", STORE_LOWEST_PORT, UINT16_MAX);
+            return 1;
+        }
+        int result = store_write_port(files.port, port);
+        if (result != 0) {
+            log_error("%s: %s", files.port, strerror(-result));
+            return 1;
+        }
+    }
+    if (!load_port(&port)) {
+        return 1;
+    }
+    printf("UDP port %u\n", (unsigned)port);
+    if (text != NULL) {
+        printf(
+            "Restart a running relay and open this port in the firewall. Hosts and clients that\n"
+            "are already paired keep the old port until you change it there or pair them again.\n");
+    }
     return 0;
 }
 
 static int invite(const char *name) {
     if (name[0] != '\0' && !relay_valid_name(name)) {
         fputs("a name has 1 to 32 letters, digits, dots, hyphens or underscores\n", stderr);
+        return 1;
+    }
+    uint16_t port = 0;
+    if (!load_port(&port)) {
         return 1;
     }
     struct code code = {.ticket = code_new_ticket()};
@@ -349,8 +393,8 @@ static int invite(const char *name) {
     char host[HOST_SIZE];
     read_host(host, sizeof host);
     printf("Invite for one new host, valid for 10 minutes. Paste this into the window:\n\n");
-    printf("    reco-join://%s:%d/%s\n\n", host, RELAY_PORT, text);
-    printf("Or in a terminal of the host: reco join %s:%d %s\n", host, RELAY_PORT, text);
+    printf("    reco-join://%s:%u/%s\n\n", host, (unsigned)port, text);
+    printf("Or in a terminal of the host: reco join %s:%u %s\n", host, (unsigned)port, text);
     code_wipe(&code);
     sodium_memzero(text, sizeof text);
     return 0;
@@ -425,6 +469,7 @@ static void usage(FILE *to) {
           "       reco-relay rename <name|id> <new>   give a host or client a name\n"
           "       reco-relay remove <name|id>         remove a host or client at once\n"
           "       reco-relay address [name]           public name of this server, for invites\n"
+          "       reco-relay port [number]            UDP port of the relay, 51820 unless changed\n"
           "Option --state <directory>. With the installed service, use sudo.\n",
           to);
 }
@@ -449,11 +494,12 @@ int main(int argc, char **argv) {
     const char *command = count > 0 ? words[0] : "";
     bool inviting = strcmp(command, "invite") == 0 && count <= 2;
     bool addressing = strcmp(command, "address") == 0 && count <= 2;
+    bool porting = strcmp(command, "port") == 0 && count <= 2;
     bool managing = (strcmp(command, "list") == 0 && count == 1) ||
                     (strcmp(command, "status") == 0 && count == 1) ||
                     (strcmp(command, "remove") == 0 && count == 2) ||
                     (strcmp(command, "rename") == 0 && count == 3);
-    if (count > 0 && !inviting && !addressing && !managing) {
+    if (count > 0 && !inviting && !addressing && !porting && !managing) {
         usage(stderr);
         return 2;
     }
@@ -470,6 +516,9 @@ int main(int argc, char **argv) {
     }
     if (addressing) {
         return set_address(count == 2 ? words[1] : NULL);
+    }
+    if (porting) {
+        return set_port(count == 2 ? words[1] : NULL);
     }
     if (managing) {
         return manage(count, words);
