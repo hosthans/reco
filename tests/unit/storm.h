@@ -104,11 +104,14 @@ static inline void storm_inner(const struct storm *storm, size_t side, uint32_t 
                                uint8_t *packet) {
     memset(packet, 0, STORM_INNER_SIZE);
     packet[0] = 0x45;
+    packet[3] = STORM_INNER_SIZE;
+    packet[9] = 6;
+    packet[33] = 0x10;
     const struct endpoint *sender = side == 0 ? &storm->world.client : &storm->world.host;
     memcpy(packet + 12, &sender->own_address.s_addr, 4);
     memcpy(packet + 16, &sender->peer_address.s_addr, 4);
-    write_u32(packet + 20, number);
-    memcpy(packet + 24, MARKER, sizeof MARKER - 1);
+    write_u32(packet + 36, number);
+    memcpy(packet + 40, MARKER, sizeof MARKER - 1);
 }
 
 static inline void storm_received(struct storm *storm, struct endpoint *endpoint) {
@@ -116,7 +119,7 @@ static inline void storm_received(struct storm *storm, struct endpoint *endpoint
         return;
     }
     size_t side = endpoint == &storm->world.client ? 1 : 0;
-    uint32_t number = read_u32(endpoint->inbound + 20);
+    uint32_t number = read_u32(endpoint->inbound + 36);
     uint8_t expected[STORM_INNER_SIZE];
     storm_inner(storm, side, number, expected);
     bool known = endpoint->inbound_len == STORM_INNER_SIZE && number < storm->sent[side] &&

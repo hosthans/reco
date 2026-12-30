@@ -119,8 +119,21 @@ r=0
 $CLIENT ping -c 3 -W 2 10.77.0.1 >"$TMP/ping.log" 2>&1 || r=$?
 result $r "ping through the tunnel"
 r=0
-$HOST ping -c 3 -W 2 -s 1252 -M do 10.77.0.2 >"$TMP/ping2.log" 2>&1 || r=$?
-result $r "ping back with a full packet of 1280 bytes"
+$CLIENT ping -c 3 -W 2 -s 1252 -M do 10.77.0.1 >"$TMP/ping2.log" 2>&1 || r=$?
+result $r "ping with a full packet of 1280 bytes"
+r=0
+$HOST ping -c 2 -W 1 10.77.0.2 >/dev/null 2>&1 && r=1
+result $r "the host cannot ping the client"
+$CLIENT python3 -m http.server 8080 --bind 10.77.0.2 >"$TMP/listen.log" 2>&1 & LISTEN_PID=$!
+sleep 1
+open_port='import socket; socket.create_connection(("10.77.0.2", 8080), 3)'
+r=0
+$CLIENT python3 -c "$open_port" >>"$TMP/listen.log" 2>&1 || r=$?
+result $r "a program on the client listens on its tunnel address"
+r=0
+$HOST python3 -c "$open_port" >>"$TMP/listen.log" 2>&1 && r=1
+result $r "the host cannot open a connection to it"
+kill "$LISTEN_PID" 2>/dev/null || true
 
 $HOST python3 "$LAB_DIR/echo.py" server >"$TMP/server.log" 2>&1 & SERVER_PID=$!
 sleep 1

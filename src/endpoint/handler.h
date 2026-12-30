@@ -7,6 +7,7 @@
 #include "core/crypto/session.h"
 #include "core/wire/packet.h"
 #include "endpoint/access.h"
+#include "endpoint/filter.h"
 #include "platform/tun.h"
 
 #include <netinet/in.h>
@@ -111,6 +112,7 @@ struct endpoint {
     // Networks behind the host that the client may reach.
     struct route routes[TUN_MAX_ROUTES];
     size_t route_count;
+    struct filter filter;
     bool connected;
     unsigned register_attempts;
     unsigned open_attempts;

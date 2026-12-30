@@ -140,9 +140,11 @@ fuzz: $(FUZZERS) ## build all fuzzers (needs clang)
 
 # fuzzers that reach into the relay or the endpoint need their sources too
 FUZZ_EXTRA_fuzz_relay    := src/relay/relay.c src/relay/pairing.c src/relay/cookie.c src/platform/log.c
-FUZZ_EXTRA_fuzz_endpoint := src/endpoint/handler.c src/endpoint/pairing.c src/endpoint/access.c src/platform/log.c
+FUZZ_EXTRA_fuzz_endpoint := src/endpoint/handler.c src/endpoint/pairing.c src/endpoint/access.c src/endpoint/filter.c src/platform/log.c
 build/fuzz/fuzz_relay: $(FUZZ_EXTRA_fuzz_relay)
 build/fuzz/fuzz_endpoint: $(FUZZ_EXTRA_fuzz_endpoint)
+FUZZ_EXTRA_fuzz_filter   := src/endpoint/filter.c
+build/fuzz/fuzz_filter: $(FUZZ_EXTRA_fuzz_filter)
 FUZZ_EXTRA_fuzz_world := $(sort $(FUZZ_EXTRA_fuzz_relay) $(FUZZ_EXTRA_fuzz_endpoint))
 build/fuzz/fuzz_world: $(FUZZ_EXTRA_fuzz_world) $(wildcard tests/unit/*.h)
 FUZZ_EXTRA_fuzz_service_request := src/platform/service_request.c

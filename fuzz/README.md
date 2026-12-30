@@ -9,6 +9,7 @@ Every file `fuzz/fuzz_<name>.c` becomes a program.
 | `fuzz_noise.c` | reading handshake messages |
 | `fuzz_relay.c` | everything the relay does with packets, also from registered endpoints |
 | `fuzz_endpoint.c` | everything an endpoint does with packets, also from a taken over relay or peer |
+| `fuzz_filter.c` | what the client lets in from the other side of the tunnel |
 | `fuzz_world.c` | relay, host and client together on a network that drops, changes, replays and forges packets |
 | `fuzz_service_request.c` | what the Windows service accepts from its pipe |
 

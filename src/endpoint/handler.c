@@ -506,12 +506,16 @@ static bool passes(const struct endpoint *endpoint, const uint8_t *packet, size_
            (memcmp(host, &host_address->s_addr, 4) == 0 || in_route(endpoint, host));
 }
 
-static void deliver(struct endpoint *endpoint, const uint8_t *plain, size_t len) {
+static void deliver(struct endpoint *endpoint, const uint8_t *plain, size_t len, uint64_t now) {
     if (len == 0) {
         return;
     }
     if (!passes(endpoint, plain, len, false)) {
         log_debug("drop: inner packet with foreign addresses");
+        return;
+    }
+    if (endpoint->client && !filter_incoming(&endpoint->filter, plain, len, now)) {
+        log_debug("drop: the other side may not open connections to us");
         return;
     }
     memcpy(endpoint->inbound, plain, len);
@@ -523,6 +527,9 @@ size_t endpoint_send_packet(struct endpoint *endpoint, const uint8_t *packet, si
     if (!endpoint->tunnel || endpoint->state != ENDPOINT_CONNECTED || !endpoint->current.active ||
         !endpoint->access.verified || !passes(endpoint, packet, len, true)) {
         return 0;
+    }
+    if (endpoint->client) {
+        filter_outgoing(&endpoint->filter, packet, len, now);
     }
     endpoint->sent_at = now;
     return send_sealed(&endpoint->current, packet, len, out);
@@ -541,7 +548,7 @@ static size_t host_data(struct endpoint *endpoint, const uint8_t *plain, size_t 
             return 0;
         }
         if (endpoint->tunnel) {
-            deliver(endpoint, plain, len);
+            deliver(endpoint, plain, len, now);
             return 0;
         }
         return send_sealed(&endpoint->current, plain, len, out);
@@ -581,7 +588,7 @@ static size_t client_data(struct endpoint *endpoint, const uint8_t *plain, size_
         return 0;
     }
     if (endpoint->tunnel) {
-        deliver(endpoint, plain, len);
+        deliver(endpoint, plain, len, now);
         return 0;
     }
     if (len != sizeof test_payload || memcmp(plain, test_payload, len) != 0) {

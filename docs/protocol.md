@@ -49,6 +49,9 @@ secret. CPace turns it into a shared key, so an attacker gets one guess per code
 
 The relay forwards data unchanged and never tells one side the address of the other.
 
+Only the client opens connections. Of the packets from the other side it accepts TCP that belongs to an
+existing connection, UDP answers to what it sent in the last 5 minutes, and ICMP echo replies and errors.
+
 ## Limits
 
 The relay sees addresses, public keys, times and sizes. Programs inside the tunnel may send local addresses

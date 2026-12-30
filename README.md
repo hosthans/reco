@@ -62,7 +62,8 @@ no administrator rights. Remove reco under Installed apps.
 3. On the client: open reco, tab **Client**, enter the link of the host.
 4. On the host: allow the client. Later connections need the code that the host shows.
 
-The host is `10.77.0.1`, the client `10.77.0.2`. `sudo reco-relay help` lists the server commands.
+The host is `10.77.0.1`, the client `10.77.0.2`. Only the client opens connections: it drops what the host
+sends unasked, so programs on the client cannot be reached through the tunnel. `sudo reco-relay help` lists the server commands.
 
 The relay uses UDP port 51820. `sudo reco-relay port 40000` changes it: restart the relay with
 `sudo systemctl restart reco-relay` and open the port in the firewall. Invites and links carry the port.

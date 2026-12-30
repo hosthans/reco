@@ -14,6 +14,7 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions: [SemVer](https
 ### Changed
 
 - New logo as app icon on Linux, macOS and Windows and in the window
+- Only the client opens connections through the tunnel, the host and the devices behind it can only answer
 
 ### Fixed
 

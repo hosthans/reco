@@ -18,9 +18,16 @@ static struct world tunnel_world(void) {
     return world;
 }
 
+enum { TCP = 6, UDP = 17, ICMP = 1, GRE = 47 };
+enum { FIN = 0x01, SYN = 0x02, RST = 0x04, PSH = 0x08, ACK = 0x10, URG = 0x20 };
+
 static void make_packet(uint8_t *packet, size_t len, const char *source, const char *destination) {
     memset(packet, 0, len);
     packet[0] = 0x45;
+    packet[2] = (uint8_t)(len >> 8);
+    packet[3] = (uint8_t)len;
+    packet[9] = TCP;
+    packet[33] = ACK;
     struct in_addr from = ip(source), to = ip(destination);
     memcpy(packet + 12, &from.s_addr, 4);
     memcpy(packet + 16, &to.s_addr, 4);
@@ -111,6 +118,136 @@ static void test_a_host_cannot_send_from_elsewhere(void) {
     CHECK(!crosses(&world, &world.host, &world.client, "192.168.1.50", "10.77.0.2"));
 }
 
+struct probe {
+    const char *from;
+    uint8_t protocol;
+    uint8_t type;
+    uint16_t source_port;
+    uint16_t destination_port;
+    uint16_t offset;
+    uint16_t total;
+};
+
+static bool sends(struct world *world, bool from_host, const struct probe *probe) {
+    uint8_t packet[64];
+    struct endpoint_output out, answer;
+    struct endpoint *from = from_host ? &world->host : &world->client;
+    struct endpoint *to = from_host ? &world->client : &world->host;
+    size_t len = probe->total != 0 ? probe->total : sizeof packet;
+    make_packet(packet, sizeof packet, from_host ? probe->from : "10.77.0.2",
+                from_host ? "10.77.0.2" : probe->from);
+    packet[3] = (uint8_t)len;
+    packet[6] = (uint8_t)(probe->offset / 8 >> 8);
+    packet[7] = (uint8_t)(probe->offset / 8);
+    packet[9] = probe->protocol;
+    packet[33] = 0;
+    if (probe->protocol == TCP) {
+        packet[33] = probe->type;
+    } else if (probe->protocol == ICMP) {
+        packet[20] = probe->type;
+    }
+    if (probe->protocol != ICMP) {
+        packet[20] = (uint8_t)(probe->source_port >> 8);
+        packet[21] = (uint8_t)probe->source_port;
+        packet[22] = (uint8_t)(probe->destination_port >> 8);
+        packet[23] = (uint8_t)probe->destination_port;
+    }
+    CHECK(endpoint_send_packet(from, packet, sizeof packet, world->now, &out) == 1);
+    to->inbound_len = 0;
+    CHECK(endpoint_handle(to, out.data, out.len, &world->relay_address, world->now, &answer) == 0);
+    return to->inbound_len != 0;
+}
+
+static bool reaches_client(struct world *world, struct probe probe) {
+    probe.from = probe.from != NULL ? probe.from : "10.77.0.1";
+    return sends(world, true, &probe);
+}
+
+static void test_the_host_cannot_open_a_connection(void) {
+    struct world world = tunnel_world();
+    const uint8_t refused[] = {SYN, 0, FIN, FIN | PSH | URG, SYN | RST, SYN | FIN, PSH};
+    for (size_t i = 0; i < sizeof refused; i++) {
+        CHECK(!reaches_client(&world, (struct probe){.protocol = TCP, .type = refused[i]}));
+    }
+    const uint8_t answers[] = {SYN | ACK, ACK, PSH | ACK, FIN | ACK, RST, RST | ACK};
+    for (size_t i = 0; i < sizeof answers; i++) {
+        CHECK(reaches_client(&world, (struct probe){.protocol = TCP, .type = answers[i]}));
+    }
+    struct probe syn = {.from = "10.77.0.1", .protocol = TCP, .type = SYN};
+    CHECK(sends(&world, false, &syn));
+    CHECK(!reaches_client(&world, (struct probe){.protocol = ICMP, .type = 8}));
+    CHECK(!reaches_client(&world, (struct probe){.protocol = ICMP, .type = 5}));
+    CHECK(!reaches_client(&world, (struct probe){.protocol = ICMP, .type = 13}));
+    CHECK(reaches_client(&world, (struct probe){.protocol = ICMP, .type = 0}));
+    CHECK(reaches_client(&world, (struct probe){.protocol = ICMP, .type = 3}));
+    CHECK(!reaches_client(&world, (struct probe){.protocol = GRE}));
+}
+
+static void test_udp_only_answers(void) {
+    struct world world = tunnel_world();
+    struct probe answer = {.protocol = UDP, .source_port = 3389, .destination_port = 50000};
+    CHECK(!reaches_client(&world, answer));
+
+    struct probe question = {
+        .from = "10.77.0.1", .protocol = UDP, .source_port = 50000, .destination_port = 3389};
+    CHECK(sends(&world, false, &question));
+    CHECK(reaches_client(&world, answer));
+    CHECK(!reaches_client(
+        &world, (struct probe){.protocol = UDP, .source_port = 3389, .destination_port = 50001}));
+    CHECK(!reaches_client(
+        &world, (struct probe){.protocol = UDP, .source_port = 3390, .destination_port = 50000}));
+
+    for (unsigned minute = 1; minute < 5; minute++) {
+        run(&world, 60000);
+        CHECK(reaches_client(&world, answer));
+    }
+    run(&world, 70000);
+    CHECK(!reaches_client(&world, answer));
+
+    share(&world.host, "192.168.2.0", 24);
+    share(&world.client, "192.168.2.0", 24);
+    CHECK(sends(&world, false, &question));
+    CHECK(reaches_client(&world, answer));
+    answer.from = "192.168.2.7";
+    CHECK(!reaches_client(&world, answer));
+}
+
+static void test_fragments_cannot_hide_a_connection(void) {
+    struct world world = tunnel_world();
+    CHECK(!reaches_client(&world, (struct probe){.protocol = TCP, .type = ACK, .total = 28}));
+    CHECK(!reaches_client(&world, (struct probe){.protocol = TCP, .offset = 8}));
+    CHECK(!reaches_client(&world, (struct probe){.protocol = TCP, .offset = 16}));
+    CHECK(reaches_client(&world, (struct probe){.protocol = TCP, .offset = 1256}));
+    CHECK(reaches_client(&world, (struct probe){.protocol = UDP, .offset = 1256}));
+    CHECK(!reaches_client(&world, (struct probe){.protocol = TCP, .type = ACK, .total = 19}));
+}
+
+static void test_shared_devices_cannot_open_a_connection(void) {
+    struct world world = tunnel_world();
+    share(&world.host, "192.168.2.0", 24);
+    share(&world.client, "192.168.2.0", 24);
+    CHECK(!reaches_client(&world,
+                          (struct probe){.from = "192.168.2.7", .protocol = TCP, .type = SYN}));
+    CHECK(reaches_client(&world,
+                         (struct probe){.from = "192.168.2.7", .protocol = TCP, .type = ACK}));
+}
+
+static void test_a_full_table_forgets_the_oldest(void) {
+    struct world world = tunnel_world();
+    for (unsigned port = 0; port <= FILTER_FLOWS; port++) {
+        struct probe question = {.from = "10.77.0.1",
+                                 .protocol = UDP,
+                                 .source_port = (uint16_t)(40000 + port),
+                                 .destination_port = 53};
+        CHECK(sends(&world, false, &question));
+        world.now += 1;
+    }
+    CHECK(!reaches_client(
+        &world, (struct probe){.protocol = UDP, .source_port = 53, .destination_port = 40000}));
+    CHECK(reaches_client(
+        &world, (struct probe){.protocol = UDP, .source_port = 53, .destination_port = 40001}));
+}
+
 int main(void) {
     CHECK(reco_init() == RECO_OK);
     test_packets_cross_in_both_directions();
@@ -118,5 +255,10 @@ int main(void) {
     test_an_idle_tunnel_stays_connected();
     test_only_shared_devices_are_reachable();
     test_a_host_cannot_send_from_elsewhere();
+    test_the_host_cannot_open_a_connection();
+    test_udp_only_answers();
+    test_fragments_cannot_hide_a_connection();
+    test_shared_devices_cannot_open_a_connection();
+    test_a_full_table_forgets_the_oldest();
     return TEST_RESULT();
 }
