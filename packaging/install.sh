@@ -21,7 +21,7 @@ Usage: sudo ./install.sh                          ask what to do
                                                   --share: give access to devices in its network
        sudo ./install.sh relay [name or address] [port]
                                                   the server, as a systemd service
-       sudo ./install.sh uninstall                remove the programs, keys stay
+       sudo ./install.sh uninstall                remove reco, keys and settings
 TEXT
     exit 1
 }
@@ -51,6 +51,7 @@ dependencies() { # program or library that needs them
             setcap) packages="$packages libcap2-bin" ;;
             setfacl) packages="$packages acl" ;;
             nft) packages="$packages nftables" ;;
+            secret-tool) packages="$packages libsecret-tools" ;;
             esac
         else
             case $item in
@@ -58,6 +59,7 @@ dependencies() { # program or library that needs them
             setcap) packages="$packages libcap" ;;
             setfacl) packages="$packages acl" ;;
             nft) packages="$packages nftables" ;;
+            secret-tool) packages="$packages libsecret" ;;
             esac
         fi
     done
@@ -127,10 +129,86 @@ runs_here() {
         fail "$1 does not run on this system, it may need a newer C library. Build it here: make release"
 }
 
+as_user() { # user reco-arguments
+    name=$1
+    shift
+    home=$(getent passwd "$name" | cut -d: -f6)
+    bus=/run/user/$(id -u "$name")/bus
+    runuser -u "$name" -- env HOME="$home" DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" \
+        "$BINDIR/reco" "$@"
+}
+
+unlock_all() { # user
+    home=$(getent passwd "$1" | cut -d: -f6)
+    for dir in .config/reco .config/reco-gui/host .config/reco-gui/client; do
+        answer=$(as_user "$1" password --events --state "$home/$dir" 2>/dev/null) && continue
+        echo "$answer" | sed -n 's/^@event password //p'
+        return 1
+    done
+}
+
+set_password() { # user
+    RECO_PASSWORD=""
+    export RECO_PASSWORD
+    state=$(unlock_all "$1") && return 0
+    echo
+    echo "This computer has no keyring: a password protects the keys of reco."
+    echo "reco asks for it at every start. It cannot be recovered."
+    trap 'stty echo; exit 1' INT TERM
+    tries=0 ok=no
+    while [ $tries -lt 3 ]; do
+        tries=$((tries + 1))
+        if [ "$state" = needed ]; then
+            printf 'Your password of reco: '
+        else
+            printf 'New password (at least 8 characters): '
+        fi
+        stty -echo
+        IFS= read -r RECO_PASSWORD || break
+        again=$RECO_PASSWORD
+        if [ "$state" != needed ]; then
+            printf '\nThe same password again: '
+            IFS= read -r again || break
+        fi
+        stty echo
+        echo
+        if [ "$RECO_PASSWORD" != "$again" ] ||
+            { [ "$state" != needed ] && [ ${#RECO_PASSWORD} -lt 8 ]; }; then
+            echo "Too short or not the same."
+        elif state=$(unlock_all "$1"); then
+            ok=yes
+            break
+        else
+            echo "That did not work."
+        fi
+    done
+    stty echo
+    trap - INT TERM
+    unset RECO_PASSWORD again
+    [ $ok = no ] || return 0
+    echo
+    echo "No password is set. reco asks at its first start. If you forgot an old one, delete"
+    echo "~/.config/reco and ~/.config/reco-gui and pair again."
+}
+
+disclaimer() {
+    echo "No warranty, no liability: you use reco at your own risk, as far as the law permits."
+    echo "Apache License 2.0, built with libsodium and Rust libraries."
+}
+
+install_licenses() {
+    notices=$HERE
+    [ -f "$notices/LICENSE" ] || notices=$HERE/..
+    install -Dm644 "$notices/LICENSE" "$PREFIX/share/reco/LICENSE"
+    others=$HERE/THIRD-PARTY.txt
+    [ -f "$others" ] || others=$HERE/notices/linux.txt
+    install -Dm644 "$others" "$PREFIX/share/reco/THIRD-PARTY.txt"
+}
+
 install_endpoint() { # share user
     share=$1 user=$2
     [ -x "$BIN/reco" ] || fail "$BIN/reco is missing, run: make release"
-    tools="setcap setfacl"
+    tools="setcap setfacl secret-tool"
     [ "$share" = no ] || tools="$tools nft"
     dependencies "$BIN/reco" "$tools"
     [ ! -x "$GUI" ] || window_dependencies
@@ -144,6 +222,7 @@ install_endpoint() { # share user
     mkdir -p /etc/systemd/system "$PREFIX/share/applications" "$PREFIX/share/icons/hicolor/512x512/apps"
     unit reco-share.service /etc/systemd/system/reco-share.service
     install -Dm755 "$SELF" "$PREFIX/share/reco/install.sh"
+    install_licenses
     if [ -x "$GUI" ] && ldd "$GUI" 2>&1 | grep -q 'not found'; then
         echo "The window does not run on this system (older C library). Use the reco command,"
         echo "or build reco on this computer."
@@ -173,6 +252,11 @@ install_endpoint() { # share user
         echo "This computer can give access to its network. Choose the devices in reco."
     fi
     echo "reco is installed."
+    disclaimer
+    echo "License texts: $PREFIX/share/reco"
+    if [ -t 0 ] && [ -n "$user" ] && [ "$user" != root ]; then
+        set_password "$user"
+    fi
 }
 
 install_relay() { # public name or empty
@@ -186,6 +270,7 @@ install_relay() { # public name or empty
     mkdir -p /etc/systemd/system
     unit reco-relay.service /etc/systemd/system/reco-relay.service
     install -Dm755 "$SELF" "$PREFIX/share/reco/install.sh"
+    install_licenses
     systemctl daemon-reload
     install -d -m700 -o reco-relay -g reco-relay /var/lib/reco-relay
     [ -z "${2:-}" ] || "$BINDIR/reco-relay" port "$2" --state /var/lib/reco-relay
@@ -199,12 +284,30 @@ install_relay() { # public name or empty
     else
         echo "Make sure that UDP port $port is open, also at your provider."
     fi
+    disclaimer
+    echo "License texts: $PREFIX/share/reco"
     echo "The relay is running."
     echo "  sudo reco-relay invite NAME     add a host"
     echo "  sudo reco-relay help            everything else"
 }
 
+remove_data() {
+    getent passwd | while IFS=: read -r name _ uid _ _ home _; do
+        [ -d "$home/.config/reco" ] || [ -d "$home/.config/reco-gui" ] || continue
+        runuser -u "$name" -- env HOME="$home" \
+            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+            secret-tool clear service reco </dev/null >/dev/null 2>&1 || true
+        runuser -u "$name" -- rm -rf "$home/.config/reco" "$home/.config/reco-gui" </dev/null ||
+            echo "Could not delete the settings of $name."
+    done
+    rm -rf /var/lib/reco-relay
+    if id reco-relay >/dev/null 2>&1; then userdel reco-relay || true; fi
+    groupdel reco 2>/dev/null || true
+}
+
 uninstall() {
+    pkill -x reco-gui 2>/dev/null || true
+    pkill -x reco 2>/dev/null || true
     for service in reco-share reco-relay; do
         if [ -f "/etc/systemd/system/$service.service" ]; then
             systemctl disable --now "$service" || true
@@ -215,8 +318,10 @@ uninstall() {
     rm -f "$BINDIR/reco" "$BINDIR/reco-gui" "$BINDIR/reco-relay" "$BINDIR/reco-share" \
         "$PREFIX/share/applications/reco.desktop" \
         "$PREFIX/share/icons/hicolor/scalable/apps/reco.svg" \
-        "$PREFIX/share/icons/hicolor/512x512/apps/reco.png" "$PREFIX/share/reco/install.sh"
-    echo "reco is removed. Keys and settings stay in ~/.config and /var/lib/reco-relay."
+        "$PREFIX/share/icons/hicolor/512x512/apps/reco.png" "$PREFIX/share/reco/install.sh" \
+        "$PREFIX/share/reco/LICENSE" "$PREFIX/share/reco/THIRD-PARTY.txt"
+    remove_data
+    echo "reco is removed, with all keys, settings and pairings."
 }
 
 yes_no() { # question, default y or n
@@ -228,9 +333,11 @@ yes_no() { # question, default y or n
 wizard() {
     echo "reco setup"
     echo
+    disclaimer
+    echo
     echo "  1) this computer: connect to others or be connected to"
     echo "  2) the server: the relay both sides connect through"
-    echo "  3) remove reco"
+    echo "  3) remove reco, keys and settings"
     printf 'Choose 1, 2 or 3: '
     read -r choice || choice=""
     case $choice in
@@ -246,7 +353,7 @@ wizard() {
         read -r port || port=""
         install_relay "$address" "$port"
         ;;
-    3) yes_no "Remove reco?" n && uninstall ;;
+    3) yes_no "Remove reco and delete all keys, settings and pairings?" n && uninstall ;;
     *) fail "nothing chosen" ;;
     esac
 }

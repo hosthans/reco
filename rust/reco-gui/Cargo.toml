@@ -3,6 +3,7 @@ name = "reco-gui"
 description = "Small window to run and test relay, host and client"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 rust-version = "1.94"
 default-run = "reco-gui"

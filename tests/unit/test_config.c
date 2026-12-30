@@ -78,5 +78,16 @@ int main(void) {
     CHECK(PARSE(&c, "connect", "--route", "10.0.0.0/8") == CONFIG_ERROR);
     CHECK(PARSE(&c, "connect", "--route", "192.168.1.0/x") == CONFIG_ERROR);
 
+    CHECK(PARSE(&c, "networks") == CONFIG_OK);
+    CHECK(c.command == COMMAND_NETWORKS && c.networks[0] == '\0');
+    CHECK(PARSE(&c, "networks", "none") == CONFIG_OK && strcmp(c.networks, "none") == 0);
+    CHECK(PARSE(&c, "networks", "192.168.1.50/32,10.1.0.0/16") == CONFIG_OK);
+    CHECK(PARSE(&c, "networks", "8.8.8.8") == CONFIG_ERROR);
+    CHECK(PARSE(&c, "networks", "192.168.1.50,") == CONFIG_ERROR);
+    CHECK(PARSE(&c, "networks", "") == CONFIG_ERROR);
+
+    CHECK(PARSE(&c, "password") == CONFIG_OK && c.command == COMMAND_PASSWORD);
+    CHECK(PARSE(&c, "password", "secret") == CONFIG_ERROR);
+
     return TEST_RESULT();
 }

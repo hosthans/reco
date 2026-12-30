@@ -4,6 +4,25 @@ PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
 support="/Library/Application Support/reco"
 
+forget() { # home directory
+    [ -d "$1" ] || return 0
+    user=$(stat -f %Su "$1")
+    uid=$(id -u "$user" 2>/dev/null) || return 0
+    as_user="sudo -u $user -H"
+    if launchctl asuser "$uid" true >/dev/null 2>&1; then
+        as_user="launchctl asuser $uid $as_user"
+    fi
+    while $as_user security delete-generic-password -s reco >/dev/null 2>&1; do :; done
+    $as_user rm -rf "$1/.config/reco" "$1/.config/reco-gui" \
+        "$1/Library/Preferences/org.reco.app.plist" \
+        "$1/Library/Saved Application State/org.reco.app.savedState" || true
+}
+
+pkill -x reco-gui || true
+pkill -x reco || true
+for home in /Users/* /var/root; do
+    [ "$home" = /Users/Shared ] || forget "$home"
+done
 [ ! -x "$support/reco-share" ] || "$support/reco-share" off || true
 rm -f /Library/LaunchDaemons/org.reco.share.plist /usr/local/bin/reco /usr/local/bin/reco-share
 rm -rf /Applications/reco.app

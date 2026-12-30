@@ -73,6 +73,8 @@ wait_for() { # file, pattern
 }
 code_in() { grep -oE '[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}' "$1" | head -1; }
 
+export RECO_PASSWORD=lab-password
+
 $RELAY "$BIN/reco-relay" --state "$TMP/relay" >"$TMP/relay.log" 2>&1 & RELAY_PID=$!
 wait_for "$TMP/relay.log" listening
 for link in host client; do

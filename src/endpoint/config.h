@@ -12,8 +12,17 @@
 #define TUNNEL_DEFAULT_MTU 1280
 
 #define CONFIG_RELAY_SIZE 261
+#define CONFIG_NETWORKS_SIZE 256
 
-enum tunnel_command { COMMAND_JOIN, COMMAND_HOST, COMMAND_CONNECT, COMMAND_UNPAIR, COMMAND_STATUS };
+enum tunnel_command {
+    COMMAND_JOIN,
+    COMMAND_HOST,
+    COMMAND_CONNECT,
+    COMMAND_UNPAIR,
+    COMMAND_STATUS,
+    COMMAND_NETWORKS,
+    COMMAND_PASSWORD
+};
 
 struct tunnel_config {
     enum tunnel_command command;
@@ -33,6 +42,7 @@ struct tunnel_config {
     bool has_code;
     struct code code;
     const char *state_dir;
+    char networks[CONFIG_NETWORKS_SIZE];
 };
 
 enum config_result { CONFIG_OK, CONFIG_HELP, CONFIG_ERROR };

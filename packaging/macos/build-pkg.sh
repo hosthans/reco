@@ -21,6 +21,8 @@ mkdir -p "$app/MacOS" "$app/Resources" "$support" "$work/root/Library/LaunchDaem
 
 install -m 755 build/release/reco rust/target/release/reco-gui "$app/MacOS"
 fill $src/Info.plist >"$app/Info.plist"
+install -m 644 LICENSE "$app/Resources"
+install -m 644 packaging/notices/macos.txt "$app/Resources/THIRD-PARTY.txt"
 for size in 16 32 128 256 512; do
     sips -z $size $size packaging/icons/reco-macos.png \
         --out "$work/icon.iconset/icon_${size}x$size.png" >/dev/null
@@ -41,11 +43,17 @@ pkgbuild --nopayload --identifier org.reco.share --version "$version" \
     --scripts $src/scripts-share "$work/share.pkg" >/dev/null
 fill $src/distribution.xml >"$work/distribution.xml"
 cp $src/welcome.html $src/conclusion.html "$work/resources"
+cp packaging/notices/macos-page.html "$work/resources/license.html"
 productbuild --distribution "$work/distribution.xml" --package-path "$work" \
     --resources "$work/resources" "$work/dmg/Install reco.pkg" >/dev/null
 pkgbuild --nopayload --identifier org.reco.uninstall --version "$version" \
-    --scripts $src/scripts-uninstall "$work/dmg/Uninstall reco.pkg" >/dev/null
+    --scripts $src/scripts-uninstall "$work/uninstall.pkg" >/dev/null
+fill $src/uninstall.xml >"$work/uninstall.xml"
+cp $src/uninstall.html "$work/resources"
+productbuild --distribution "$work/uninstall.xml" --package-path "$work" \
+    --resources "$work/resources" "$work/dmg/Uninstall reco.pkg" >/dev/null
 
 hdiutil create -quiet -ov -volname reco -srcfolder "$work/dmg" -format UDZO "build/$name.dmg"
+rm -rf "$work/root"
 (cd build && shasum -a 256 "$name.dmg" >"$name.dmg.sha256")
 echo "build/$name.dmg"

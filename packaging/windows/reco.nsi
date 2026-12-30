@@ -1,6 +1,7 @@
 Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
+!include "LogicLib.nsh"
 
 Name "reco"
 OutFile "..\..\build\reco-${VERSION}-windows-x86_64-setup.exe"
@@ -12,11 +13,13 @@ RequestExecutionLevel admin
 !define MUI_ICON "..\icons\reco.ico"
 !define MUI_UNICON "..\icons\reco.ico"
 !insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_LICENSE "..\notices\windows-page.rtf"
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION start_reco
 !insertmacro MUI_PAGE_FINISH
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "reco is removed together with all its keys, settings and pairings. No warranty, no liability."
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
@@ -47,6 +50,8 @@ Section "reco" SecMain
     File "..\..\build\windows\reco-gui.exe"
     File "..\..\build\windows\wintun.dll"
     File "..\..\build\windows\wintun-license.txt"
+    File "..\..\LICENSE"
+    File /oname=THIRD-PARTY.txt "..\notices\windows.txt"
     WriteUninstaller "$INSTDIR\uninstall.exe"
 
     nsExec::ExecToLog '"$INSTDIR\reco.exe" service-install'
@@ -89,10 +94,23 @@ Section "Uninstall"
     Delete "$INSTDIR\reco-gui.exe"
     Delete "$INSTDIR\wintun.dll"
     Delete "$INSTDIR\wintun-license.txt"
+    Delete "$INSTDIR\LICENSE"
+    Delete "$INSTDIR\THIRD-PARTY.txt"
     Delete "$INSTDIR\sharing"
     Delete "$INSTDIR\uninstall.exe"
     RMDir "$INSTDIR"
     DeleteRegKey HKLM "${UNINSTALL}"
     DeleteRegKey HKLM "Software\reco"
-    ; keys stay in %ProgramData%\reco, as on the other systems
+    RMDir /r "$APPDATA\reco"
+    FindFirst $0 $1 "$PROFILE\..\*"
+    ${DoWhile} $1 != ""
+        StrCpy $2 "$PROFILE\..\$1\.config\reco-gui"
+        Delete "$2\host\networks"
+        Delete "$2\client\networks"
+        RMDir "$2\host"
+        RMDir "$2\client"
+        RMDir "$2"
+        FindNext $0 $1
+    ${Loop}
+    FindClose $0
 SectionEnd

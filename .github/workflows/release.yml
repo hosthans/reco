@@ -34,4 +34,4 @@ jobs:
         run: >
           gh release create "$GITHUB_REF_NAME" files/reco-*
           --title "$GITHUB_REF_NAME" --prerelease
-          --notes "Installers: .run for Linux x86_64, .dmg for macOS on Apple Silicon, setup.exe for Windows x86_64. None is signed, macOS and Windows warn before the first start. Early version, the cryptography has not been reviewed. See CHANGELOG.md."
+          --notes "Installers: .run for Linux x86_64, .dmg for macOS on Apple Silicon, setup.exe for Windows x86_64. None is signed, macOS and Windows warn before the first start. Early version, the cryptography has not been reviewed. No warranty, no liability: you use reco at your own risk, as far as the law permits. License Apache 2.0, software of others per system in packaging/notices. See CHANGELOG.md."

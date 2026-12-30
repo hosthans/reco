@@ -24,7 +24,8 @@ static const struct option options[] = {
     {NULL, 0, NULL, 0},
 };
 
-static const char *const commands[] = {"join", "host", "connect", "unpair", "status"};
+static const char *const commands[] = {"join",   "host",     "connect", "unpair",
+                                       "status", "networks", "password"};
 
 static bool is_command(const char *word) {
     for (size_t i = 0; i < sizeof commands / sizeof *commands; i++) {

@@ -37,7 +37,7 @@ sh reco-0.2.1-linux-x86_64.run uninstall
 
 Open the disk image and then **Install reco**. The package is not signed by Apple: after a download, allow it
 in System Settings, Privacy & Security. Start reco from the Applications folder. **Uninstall reco** in the same
-disk image removes it, keys stay.
+disk image removes it.
 
 - Under **Customize** you can let the client reach devices in the network of a host (later:
   `sudo reco-share on|off|status`).
@@ -52,8 +52,12 @@ no administrator rights. Remove reco under Installed apps.
 
 - Under components you can let the client reach devices in the network of a host (later, as administrator:
   `reco share on|off|status`). This uses Windows NAT, which not every edition has.
-- Keys stay in `%ProgramData%\reco`. The service creates them, so `--state` names a set of keys there and does
+- Keys lie in `%ProgramData%\reco`. The service creates them, so `--state` names a set of keys there and does
   not move them. Besides administrators, only the user who installed reco may use it.
+
+Uninstalling removes everything on all three systems: programs, keys, settings, pairings and the entries
+in the keyring, on a server also the data of the relay. To connect again, you have to pair again. Installing a
+newer version over an old one keeps them.
 
 ## Use
 
@@ -73,19 +77,51 @@ The icon in the task bar or menu bar opens and minimizes the window. Closing the
 connection stays; **Quit** in the menu of the icon ends reco. A Linux desktop without support for such icons
 shows none, and closing ends reco.
 
+## Stored data
+
+Host and client encrypt everything they store (XChaCha20-Poly1305): identity key, relay, paired computer and
+shared networks. Files of older versions are encrypted at the first start and cannot be read by older versions
+afterwards.
+
+| System | Where the encryption key lies |
+| --- | --- |
+| Windows | protected by Windows (DPAPI) for the account of the reco service |
+| macOS | login keychain |
+| Linux | keyring of the desktop (`secret-tool`), without one your password |
+
+On Linux without a keyring you set a password during the installation. The window asks for it at every start,
+`reco` in a terminal for every command (or set `RECO_PASSWORD`). It cannot be recovered: without it, delete
+`~/.config/reco*` and pair again. This protects copied files and backups, not against programs that run as you or as
+administrator. The relay does not encrypt its files, only file permissions protect them.
+
 ## Release notes
 
 | Version | Date | Changes |
 | --- | --- | --- |
-| 0.2.1 | 2026-12-29 | New logo, icon in the task bar or menu bar |
+| 0.2.1 | 2026-12-29 | New logo, icon in the task bar or menu bar, encrypted keys and settings |
 | 0.2.0 | 2026-12-28 | Host and client for Windows and macOS, installers for all three systems |
 | 0.1.0 | 2026-12-27 | First release: encrypted tunnel through a relay, Linux |
 
 Details: [CHANGELOG.md](CHANGELOG.md).
 
+## Support
+
+reco is maintained in spare time. There is **no guaranteed support**: no promised answer or fix, no schedule
+for releases and no commitment to keep older versions working. Issues and pull requests are welcome, they may
+stay unanswered or be declined.
+
+Report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
+
+## License
+
+[Apache License 2.0](LICENSE). Wintun, part of the Windows installer, has its
+[own license](https://www.wintun.net/). The licenses of the other software in the installers are in
+[packaging/notices](packaging/notices), one list per system, shown by the installers and installed with reco.
+After a change of dependencies, run `python3 packaging/third-party.py`.
+
 ## Disclaimer
 
-reco is provided "as is", without warranty of any kind. You use it at your own risk. The authors are not
+Apart from the terms of the license: reco is provided "as is", without warranty of any kind. You use it at your own risk. The authors are not
 liable for any damage, data loss or security incident that results from its use, as far as the law permits.
 The cryptography has not been independently reviewed: do not rely on reco to protect critical systems or
 sensitive data. Only connect computers and networks that you are allowed to access.

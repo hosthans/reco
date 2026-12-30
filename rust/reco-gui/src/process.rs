@@ -1,3 +1,4 @@
+use crate::networks;
 use std::{
     collections::VecDeque,
     ffi::OsString,
@@ -5,7 +6,7 @@ use std::{
     path::PathBuf,
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
-        Arc,
+        Arc, Mutex,
         mpsc::{self, Receiver, Sender},
     },
     thread,
@@ -22,6 +23,15 @@ fn command(path: &std::path::Path) -> Command {
     let mut command = Command::new(path);
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    #[cfg(target_os = "linux")]
+    if path.file_stem().is_some_and(|name| name == "reco") {
+        let held = PASSWORD.lock().ok().and_then(|held| held.clone());
+        if let Some(password) = held {
+            command.env("RECO_PASSWORD", password);
+        } else if std::env::var_os("RECO_PASSWORD").is_none() {
+            command.env("RECO_PASSWORD", "");
+        }
+    }
     command
 }
 
@@ -298,6 +308,46 @@ pub struct Stored {
     pub paired: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Unlock {
+    Open,
+    New,
+    Needed,
+    Failed,
+}
+
+static PASSWORD: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn set_password(password: Option<String>) {
+    if let Ok(mut held) = PASSWORD.lock() {
+        *held = password;
+    }
+}
+
+pub fn unlock(reco: &std::path::Path, state_dir: Option<&std::path::Path>) -> Unlock {
+    let mut command = command(reco);
+    command.args(["password", "--events"]);
+    if let Some(dir) = state_dir {
+        command.arg("--state").arg(dir);
+    }
+    let Ok(output) = command.output() else {
+        return Unlock::Failed;
+    };
+    if output.status.success() {
+        return Unlock::Open;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    match text
+        .lines()
+        .filter_map(parse_event)
+        .find(|e| e.0 == "password")
+    {
+        Some((_, "new")) => Unlock::New,
+        Some(_) => Unlock::Needed,
+        None => Unlock::Failed,
+    }
+}
+
 pub fn stored(state_dir: &std::path::Path) -> Stored {
     let mut stored = Stored::default();
     let output = command(&bin_dir().join("reco"))
@@ -315,6 +365,53 @@ pub fn stored(state_dir: &std::path::Path) -> Stored {
         }
     }
     stored
+}
+
+fn networks_command(state_dir: &std::path::Path, list: Option<&str>) -> std::io::Result<String> {
+    let mut command = command(&bin_dir().join("reco"));
+    command.arg("networks");
+    command.args(list);
+    let output = command
+        .args(["--events", "--state"])
+        .arg(state_dir)
+        .output()?;
+    if !output.status.success() {
+        return Err(std::io::Error::other(
+            String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+pub fn save_networks(state_dir: &std::path::Path, shared: &[String]) -> std::io::Result<()> {
+    let list = if shared.is_empty() {
+        "none".to_string()
+    } else {
+        shared.join(",")
+    };
+    networks_command(state_dir, Some(&list)).map(drop)
+}
+
+pub fn load_networks(state_dir: &std::path::Path) -> Vec<String> {
+    let file = state_dir.join("networks");
+    if let Ok(content) = std::fs::read_to_string(&file)
+        && !content.starts_with("reco1 ")
+    {
+        let shared = networks::list(&content);
+        if save_networks(state_dir, &shared).is_ok()
+            && std::fs::read_to_string(&file).is_ok_and(|now| now == content)
+        {
+            let _ = std::fs::remove_file(&file);
+        }
+        return shared;
+    }
+    let output = networks_command(state_dir, None).unwrap_or_default();
+    output
+        .lines()
+        .filter_map(parse_event)
+        .find(|(name, _)| *name == "networks")
+        .map(|(_, value)| networks::list(value))
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

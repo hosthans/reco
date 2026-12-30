@@ -33,6 +33,41 @@ pub fn make(relay: &str, code: &str, shared: &[String]) -> String {
     link
 }
 
+/// Why `text` is not the link of a host, or the invite of a relay.
+pub fn problem(text: &str, invite: bool) -> &'static str {
+    let text = text.trim();
+    let (wanted, other) = if invite {
+        (INVITE_SCHEME, SCHEME)
+    } else {
+        (SCHEME, INVITE_SCHEME)
+    };
+    if text.starts_with(other) {
+        return if invite {
+            "This is the link of a host, it belongs on the tab Client."
+        } else {
+            "This is an invite for a new host, it belongs on the tab Host."
+        };
+    }
+    let Some(rest) = text.strip_prefix(wanted) else {
+        return if invite {
+            "An invite starts with reco-join://"
+        } else {
+            "A link starts with reco://"
+        };
+    };
+    let rest = rest.split_once("?net=").map_or(rest, |parts| parts.0);
+    let Some((relay, code)) = rest.split_once('/') else {
+        return "The code is missing, copy the whole line.";
+    };
+    if !is_relay(relay) {
+        "The address of the server or its port is wrong."
+    } else if !is_code(code) {
+        "The code is incomplete or has wrong characters, copy the whole line."
+    } else {
+        "The addresses at the end of the link are not allowed."
+    }
+}
+
 /// Relay, code and the networks behind the host.
 pub fn parse(link: &str) -> Option<(&str, &str, Vec<String>)> {
     let link = link.trim();
@@ -111,6 +146,15 @@ mod tests {
         );
         assert_eq!(parse(invite), None);
         assert_eq!(parse_invite("reco://192.0.2.1:51820/R8F2-K7QM-4TXR"), None);
+    }
+
+    #[test]
+    fn what_is_wrong_is_said() {
+        assert!(problem("reco-join://h:1/AAAA-BBBB-CCCC", false).contains("tab Host"));
+        assert!(problem("https://x", true).contains("reco-join://"));
+        assert!(problem("reco://192.0.2.1:51820", false).contains("code is missing"));
+        assert!(problem("reco://192.0.2.1/AAAA-BBBB-CCCC", false).contains("port"));
+        assert!(problem("reco://192.0.2.1:5/AAAA", false).contains("incomplete"));
     }
 
     #[test]

@@ -2,12 +2,12 @@
 
 #include "endpoint/handler.h"
 #include "platform/clock.h"
-#include "platform/keys.h"
 #include "platform/log.h"
 #include "platform/signals.h"
 #include "platform/state.h"
 #include "platform/tun.h"
 #include "platform/udp.h"
+#include "platform/vault.h"
 #include "platform/wait.h"
 
 #include <arpa/inet.h>
@@ -16,6 +16,7 @@
 #include <sodium.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static void send_to_relay(int udp, const struct endpoint *endpoint,
                           const struct endpoint_output *out) {
@@ -146,6 +147,7 @@ struct state_files {
     char key[STATE_PATH_SIZE];
     char relay[STATE_PATH_SIZE];
     char peer[STATE_PATH_SIZE];
+    char networks[STATE_PATH_SIZE];
 };
 
 #define ENTRY_SIZE 384
@@ -178,23 +180,82 @@ static int prepare_files(const char *dir, struct state_files *files) {
     if (result == 0) {
         result = state_path(dir, "peer", files->peer, sizeof files->peer);
     }
+    if (result == 0) {
+        result = state_path(dir, "networks", files->networks, sizeof files->networks);
+    }
     return result;
 }
 
+static int migrate_files(const struct state_files *files) {
+    const char *paths[] = {files->key, files->relay, files->peer, files->networks};
+#ifndef _WIN32
+    if (chmod(files->networks, S_IRUSR | S_IWUSR) != 0 && errno != ENOENT) {
+        log_warn("%s: %s", files->networks, strerror(errno));
+    }
+#endif
+    for (size_t i = 0; i < sizeof paths / sizeof *paths; i++) {
+        int result = vault_migrate(paths[i]);
+        if (result != 0) {
+            log_error("%s: cannot encrypt: %s", paths[i], strerror(-result));
+            return result;
+        }
+    }
+    return 0;
+}
+
 static int load_identity(const struct state_files *files, struct noise_keypair *identity) {
-    int result = keys_load(files->key, identity->secret_key);
+    char text[2 * NOISE_KEY_SIZE + 2];
+    int result = vault_read(files->key, text, sizeof text);
     if (result == -ENOENT) {
-        result = keys_create(files->key, identity->secret_key);
+        randombytes_buf(identity->secret_key, NOISE_KEY_SIZE);
+        sodium_bin2hex(text, sizeof text, identity->secret_key, NOISE_KEY_SIZE);
+        text[HEX_SIZE] = '\n';
+        text[HEX_SIZE + 1] = '\0';
+        result = vault_write(files->key, text);
+    } else if (result == 0 && !parse_key(text, identity->secret_key)) {
+        result = -EINVAL;
     }
     if (result == 0 && noise_public_key(identity->secret_key, identity->public_key) != RECO_OK) {
         result = -EINVAL;
     }
+    sodium_memzero(text, sizeof text);
     return result;
+}
+
+static int save_networks(const struct state_files *files, const char *list) {
+    struct noise_keypair identity;
+    int result = load_identity(files, &identity);
+    sodium_memzero(&identity, sizeof identity);
+    if (result == 0) {
+        result = vault_write(files->networks, strcmp(list, "none") == 0 ? "" : list);
+    }
+    if (result != 0) {
+        log_error("cannot store the networks: %s", strerror(-result));
+        return -1;
+    }
+    return 0;
+}
+
+static int show_networks(const struct state_files *files) {
+    char list[ENTRY_SIZE];
+    int result = vault_read(files->networks, list, sizeof list);
+    if (result != 0 && result != -ENOENT) {
+        log_error("%s: %s", files->networks, strerror(-result));
+        return -1;
+    }
+    for (char *c = list; *c != '\0'; c++) {
+        if (*c == '\n' || *c == '\r') {
+            *c = ',';
+        }
+    }
+    printf("networks: %s\n", list[0] != '\0' ? list : "none");
+    log_event("networks", list[0] != '\0' ? list : "none");
+    return 0;
 }
 
 static int load_relay(const struct state_files *files, struct endpoint *endpoint, char *name) {
     char entry[ENTRY_SIZE];
-    int result = state_read(files->relay, entry, sizeof entry);
+    int result = vault_read(files->relay, entry, sizeof entry);
     if (result != 0) {
         return result;
     }
@@ -212,7 +273,7 @@ static int load_relay(const struct state_files *files, struct endpoint *endpoint
 // The file holds the role of the other computer and its public key.
 static int load_peer(const struct state_files *files, uint8_t *peer, bool *peer_is_host) {
     char entry[ENTRY_SIZE];
-    int result = state_read(files->peer, entry, sizeof entry);
+    int result = vault_read(files->peer, entry, sizeof entry);
     if (result != 0) {
         return result;
     }
@@ -230,11 +291,11 @@ static bool save_state(const struct state_files *files, const struct endpoint *e
     char entry[ENTRY_SIZE];
     sodium_bin2hex(hex, sizeof hex, endpoint->relay_key, NOISE_KEY_SIZE);
     snprintf(entry, sizeof entry, "%s %s\n", relay_name, hex);
-    int result = state_write(files->relay, entry);
+    int result = vault_write(files->relay, entry);
     if (result == 0 && !sodium_is_zero(endpoint->peer, NOISE_KEY_SIZE)) {
         sodium_bin2hex(hex, sizeof hex, endpoint->peer, NOISE_KEY_SIZE);
         snprintf(entry, sizeof entry, "%s %s\n", endpoint->client ? "host" : "client", hex);
-        result = state_write(files->peer, entry);
+        result = vault_write(files->peer, entry);
     }
     if (result != 0) {
         log_error("cannot store the keys: %s", strerror(-result));
@@ -266,6 +327,8 @@ static bool set_up(const struct tunnel_config *config, const struct state_files 
 
     switch (config->command) {
     case COMMAND_STATUS:
+    case COMMAND_NETWORKS:
+    case COMMAND_PASSWORD:
         return false;
     case COMMAND_JOIN:
         if (paired) {
@@ -374,7 +437,7 @@ static int show_status(const struct state_files *files) {
     struct endpoint endpoint = {0};
     char name[CONFIG_RELAY_SIZE] = "";
     char entry[ENTRY_SIZE];
-    if (state_read(files->relay, entry, sizeof entry) == 0) {
+    if (vault_read(files->relay, entry, sizeof entry) == 0) {
         char *space = strchr(entry, ' ');
         if (space != NULL) {
             *space = '\0';
@@ -456,6 +519,24 @@ int tunnel_run(const struct tunnel_config *config) {
         log_error("state directory: %s", strerror(-prepared));
         goto cleanup;
     }
+    if (migrate_files(&files) != 0) {
+        goto cleanup;
+    }
+    if (config->command == COMMAND_PASSWORD) {
+        struct noise_keypair identity;
+        int unlocked = load_identity(&files, &identity);
+        sodium_memzero(&identity, sizeof identity);
+        if (unlocked != 0) {
+            log_error("%s: %s", files.key, strerror(-unlocked));
+        }
+        result = unlocked == 0 ? 0 : -1;
+        goto cleanup;
+    }
+    if (config->command == COMMAND_NETWORKS) {
+        result = config->networks[0] != '\0' ? save_networks(&files, config->networks)
+                                             : show_networks(&files);
+        goto cleanup;
+    }
     if (config->command == COMMAND_STATUS) {
         result = show_status(&files);
         goto cleanup;
@@ -517,6 +598,7 @@ int tunnel_run(const struct tunnel_config *config) {
     endpoint_wipe(&endpoint);
 
 cleanup:
+    vault_forget();
     if (sig >= 0) {
         signal_close(sig);
     }

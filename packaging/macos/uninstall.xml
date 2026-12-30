@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>Uninstall reco</title>
+    <welcome file="uninstall.html" mime-type="text/html"/>
+    <options customize="never" require-scripts="false" hostArchitectures="@ARCH@"/>
+    <choices-outline>
+        <line choice="uninstall"/>
+    </choices-outline>
+    <choice id="uninstall" title="Uninstall reco">
+        <pkg-ref id="org.reco.uninstall"/>
+    </choice>
+    <pkg-ref id="org.reco.uninstall" version="@VERSION@">uninstall.pkg</pkg-ref>
+</installer-gui-script>

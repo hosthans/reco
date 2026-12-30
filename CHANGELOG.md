@@ -8,16 +8,23 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions: [SemVer](https
 
 ### Added
 
+- License Apache 2.0
 - Icon in the task bar or menu bar that opens and minimizes the window; closing the window minimizes it
 - The UDP port of the relay can be changed: `reco-relay port`
+- Host and client encrypt their stored files; the key lies in the keystore of the system
+- On Linux without a keyring a password, set during the installation, protects these files
+- Uninstalling also deletes keys, settings, pairings and keyring entries
 
 ### Changed
 
+- Host and Client are tabs at the top of the window, the content is arranged more clearly
+- Addresses of devices and networks are entered in a form that names mistakes; links and codes are checked better
 - New logo as app icon on Linux, macOS and Windows and in the window
 - Only the client opens connections through the tunnel, the host and the devices behind it can only answer
 
 ### Fixed
 
+- The uninstallers on macOS and Linux also end a running reco
 - A running relay no longer deletes a new invite after the first host has joined
 - The window shows the networks that a link brings and asks before it sends them to the host
 

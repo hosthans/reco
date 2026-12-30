@@ -5,8 +5,11 @@ use std::{ffi::OsString, path::PathBuf, sync::Arc};
 
 use eframe::egui::{self, RichText};
 use reco_gui::{
-    process::{Process, Wake},
-    widgets::{GREEN, GREY, RED, app_icon, apply_theme, card, primary, secondary, title},
+    process::{Process, Unlock, Wake, set_password, unlock},
+    widgets::{
+        GREEN, GREY, PasswordForm, RED, app_icon, apply_theme, card, password_form, primary,
+        secondary, title,
+    },
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -29,6 +32,8 @@ struct Setup {
     /// Where `install.sh` is: next to the directory `bin` of this program.
     files: PathBuf,
     process: Process,
+    keys: Option<Unlock>,
+    password: PasswordForm,
 }
 
 impl Setup {
@@ -43,6 +48,8 @@ impl Setup {
             share: false,
             files,
             process: Process::default(),
+            keys: None,
+            password: PasswordForm::default(),
         }
     }
 
@@ -64,7 +71,7 @@ impl Setup {
         if self.action == Action::Remove {
             return vec![
                 "Remove the programs and services of reco",
-                "Keep your keys and settings",
+                "Delete all keys, settings and pairings, also those of a server",
             ];
         }
         let mut steps = vec![
@@ -121,6 +128,23 @@ impl Setup {
                 ui.label(format!("•  {step}"));
             }
         });
+        if self.action == Action::Install {
+            card(ui, None, |ui| {
+                title(ui, "No warranty, no liability", "");
+                ui.label(
+                    "You use reco at your own risk. The authors accept no liability, as far as the \
+                     law permits. The cryptography has not been independently reviewed.",
+                );
+                ui.label(
+                    RichText::new(
+                        "Apache License 2.0. Built with libsodium and Rust libraries, all license \
+                         texts are installed to /usr/local/share/reco.",
+                    )
+                    .small()
+                    .color(GREY),
+                );
+            });
+        }
         ui.horizontal(|ui| {
             let label = match self.action {
                 Action::Install => "Install",
@@ -137,9 +161,37 @@ impl Setup {
         });
     }
 
+    fn password(&mut self, ui: &mut egui::Ui) {
+        card(ui, None, |ui| {
+            let new = self.keys == Some(Unlock::New);
+            let heading = if new {
+                "Set a password"
+            } else {
+                "Enter your password"
+            };
+            title(
+                ui,
+                heading,
+                "This computer has no keyring. reco asks for this password at every start.",
+            );
+            if let Some(password) = password_form(ui, &mut self.password, new) {
+                set_password(Some(password));
+                self.keys = Some(unlock_all());
+                self.password.wrong = self.keys != Some(Unlock::Open);
+            }
+        });
+    }
+
     fn run(&mut self, ui: &mut egui::Ui) {
         let done = self.process.status == "finished";
         let failed = !done && !self.process.running();
+        if done && self.action == Action::Install && cfg!(target_os = "linux") {
+            let keys = *self.keys.get_or_insert_with(unlock_all);
+            if matches!(keys, Unlock::New | Unlock::Needed) || self.password.wrong {
+                self.password(ui);
+                return;
+            }
+        }
         let (color, heading) = match (done, failed) {
             (true, _) => (Some(GREEN), "Done"),
             (_, true) => (Some(RED), "That did not work"),
@@ -205,6 +257,17 @@ impl Setup {
     }
 }
 
+fn unlock_all() -> Unlock {
+    let reco = std::path::Path::new("/usr/local/bin/reco");
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let data = home.join(".config/reco-gui");
+    [None, Some(data.join("host")), Some(data.join("client"))]
+        .iter()
+        .map(|dir| unlock(reco, dir.as_deref()))
+        .find(|state| *state != Unlock::Open)
+        .unwrap_or(Unlock::Open)
+}
+
 impl eframe::App for Setup {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.draw(ui);
@@ -219,7 +282,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_icon(app_icon())
-            .with_inner_size([640.0, 520.0]),
+            .with_inner_size([640.0, 560.0]),
         wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
             present_mode: eframe::wgpu::PresentMode::AutoNoVsync,
             ..Default::default()

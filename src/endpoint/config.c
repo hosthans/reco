@@ -99,6 +99,8 @@ void config_usage(void) {
         "       reco connect                          connect again\n"
         "       reco unpair                           remove the pairing\n"
         "       reco status                           show relay and pairing\n"
+        "       reco networks [list|none]             show or store the shared networks\n"
+        "       reco password                         set or check the password of the keys\n"
         "\n"
         "  --state <directory>        where keys are stored, default ~/.config/reco\n"
         "  --listen 0                 UDP port, 0 = let the system choose\n"
@@ -118,19 +120,52 @@ static enum config_result fail(const char *message, const char *detail) {
     return CONFIG_ERROR;
 }
 
+static bool valid_networks(const char *list) {
+    if (strcmp(list, "none") == 0) {
+        return true;
+    }
+    if (strlen(list) >= CONFIG_NETWORKS_SIZE) {
+        return false;
+    }
+    char copy[CONFIG_NETWORKS_SIZE];
+    snprintf(copy, sizeof copy, "%s", list);
+    size_t count = 0;
+    for (char *entry = copy; entry != NULL; count++) {
+        char *comma = strchr(entry, ',');
+        if (comma != NULL) {
+            *comma = '\0';
+        }
+        struct route route;
+        if (count >= TUN_MAX_ROUTES || !parse_route(entry, &route)) {
+            return false;
+        }
+        entry = comma != NULL ? comma + 1 : NULL;
+    }
+    return true;
+}
+
 static enum config_result parse_command(int count, char **arguments, struct tunnel_config *config) {
-    static const char *const names[] = {"join", "host", "connect", "unpair", "status"};
+    static const char *const names[] = {"join",   "host",     "connect", "unpair",
+                                        "status", "networks", "password"};
     if (count == 0) {
         return fail("no command", NULL);
     }
     size_t command = 0;
-    while (command < 5 && strcmp(arguments[0], names[command]) != 0) {
+    while (command < 7 && strcmp(arguments[0], names[command]) != 0) {
         command++;
     }
-    if (command == 5) {
+    if (command == 7) {
         return fail("unknown command", arguments[0]);
     }
     config->command = (enum tunnel_command)command;
+
+    if (config->command == COMMAND_NETWORKS && count == 2) {
+        if (!valid_networks(arguments[1])) {
+            return fail("invalid list of networks", arguments[1]);
+        }
+        snprintf(config->networks, sizeof config->networks, "%s", arguments[1]);
+        return CONFIG_OK;
+    }
 
     bool with_code =
         config->command == COMMAND_JOIN || (config->command == COMMAND_CONNECT && count > 1);
