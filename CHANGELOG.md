@@ -12,6 +12,8 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions: [SemVer](https
 - Floating messages in the corner of the window: connected, disconnected, pairing requests and errors
 - The host can also take codes of an authenticator app, so that nobody has to read a code there
 - Start at sign in that opens the host by itself; only one reco window runs at a time
+- The window shows only what is needed, everything to set up is under Settings
+- New look: the font of the system, clearer status, light and dark colours
 - License Apache 2.0
 - Icon in the task bar or menu bar that opens and minimizes the window; closing the window minimizes it
 - The UDP port of the relay can be changed: `reco-relay port`

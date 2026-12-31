@@ -3,61 +3,30 @@
 use std::sync::Arc;
 
 use crate::networks;
+use crate::theme::{CARD_RADIUS, CONTROL_RADIUS, palette, semibold, strong};
 use eframe::egui::{
-    self, Button, Color32, ColorImage, CornerRadius, FontId, Frame, Margin, Response, RichText,
-    Stroke, TextStyle, TextureHandle, TextureOptions, Ui,
+    self, Button, Color32, ColorImage, CornerRadius, Frame, Margin, Response, RichText, Shadow,
+    Stroke, StrokeKind, TextureHandle, TextureOptions, Ui,
 };
 
-pub const ACCENT: Color32 = Color32::from_rgb(64, 112, 214);
-pub const GREEN: Color32 = Color32::from_rgb(52, 160, 88);
-pub const YELLOW: Color32 = Color32::from_rgb(204, 148, 30);
-pub const RED: Color32 = Color32::from_rgb(196, 68, 58);
-pub const GREY: Color32 = Color32::from_rgb(132, 136, 144);
-
-pub fn apply_theme(context: &egui::Context) {
-    context.all_styles_mut(|style| {
-        for (text, size) in [
-            (TextStyle::Heading, 19.0),
-            (TextStyle::Body, 14.5),
-            (TextStyle::Button, 14.5),
-            (TextStyle::Small, 12.0),
-        ] {
-            style.text_styles.insert(text, FontId::proportional(size));
-        }
-        style
-            .text_styles
-            .insert(TextStyle::Monospace, FontId::monospace(13.0));
-        style.spacing.item_spacing = egui::vec2(10.0, 9.0);
-        style.spacing.button_padding = egui::vec2(16.0, 7.0);
-        style.spacing.interact_size.y = 30.0;
-        let widgets = &mut style.visuals.widgets;
-        for widget in [
-            &mut widgets.noninteractive,
-            &mut widgets.inactive,
-            &mut widgets.hovered,
-            &mut widgets.active,
-            &mut widgets.open,
-        ] {
-            widget.corner_radius = CornerRadius::same(5);
-        }
-        // Without a border, input fields are invisible on the light background.
-        widgets.inactive.bg_stroke = Stroke::new(1.0_f32, GREY.gamma_multiply(0.45));
-        style.visuals.selection.bg_fill = ACCENT;
-        style.visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
-    });
-}
-
-/// A framed block over the whole width. A colour draws the eye to it.
+/// A raised block over the whole width. A colour draws the eye to it.
 pub fn card(ui: &mut Ui, highlight: Option<Color32>, content: impl FnOnce(&mut Ui)) {
+    let colors = palette(ui);
     let border = match highlight {
-        Some(color) => Stroke::new(2.0_f32, color),
-        None => ui.visuals().widgets.noninteractive.bg_stroke,
+        Some(color) => Stroke::new(1.5_f32, color.gamma_multiply(0.7)),
+        None => Stroke::new(1.0_f32, colors.border),
     };
     Frame::new()
-        .fill(ui.visuals().faint_bg_color)
+        .fill(colors.surface)
         .stroke(border)
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::same(16))
+        .shadow(Shadow {
+            offset: [0, 2],
+            blur: 12,
+            spread: 0,
+            color: Color32::from_black_alpha(14),
+        })
+        .corner_radius(CornerRadius::same(CARD_RADIUS))
+        .inner_margin(Margin::same(20))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             content(ui);
@@ -91,27 +60,142 @@ pub fn mark(ui: &mut Ui, texture: &TextureHandle, height: f32) {
 }
 
 pub fn title(ui: &mut Ui, title: &str, explanation: &str) {
-    ui.label(RichText::new(title).heading().strong());
+    ui.label(strong(title, 17.0));
     if !explanation.is_empty() {
-        ui.label(RichText::new(explanation).color(GREY));
+        ui.label(RichText::new(explanation).color(palette(ui).muted));
     }
 }
 
 /// The one button a person most likely wants now.
 pub fn primary(ui: &mut Ui, enabled: bool, text: &str) -> Response {
-    let button = Button::new(RichText::new(text).color(Color32::WHITE).strong()).fill(ACCENT);
-    ui.add_enabled(enabled, button)
+    let fill = palette(ui).fill;
+    ui.scope(|ui| {
+        let widgets = &mut ui.visuals_mut().widgets;
+        for (widget, color) in [
+            (&mut widgets.noninteractive, fill),
+            (&mut widgets.inactive, fill),
+            (
+                &mut widgets.hovered,
+                fill.lerp_to_gamma(Color32::WHITE, 0.12),
+            ),
+            (
+                &mut widgets.active,
+                fill.lerp_to_gamma(Color32::BLACK, 0.18),
+            ),
+        ] {
+            widget.weak_bg_fill = color;
+            widget.bg_stroke = Stroke::NONE;
+        }
+        let label = strong(text, 14.0).color(Color32::WHITE);
+        ui.add_enabled(enabled, Button::new(label))
+    })
+    .inner
 }
 
 pub fn secondary(ui: &mut Ui, enabled: bool, text: &str) -> Response {
     ui.add_enabled(enabled, Button::new(text))
 }
 
+/// For what removes something.
+pub fn danger(ui: &mut Ui, enabled: bool, text: &str) -> Response {
+    let red = palette(ui).red;
+    ui.add_enabled(enabled, Button::new(RichText::new(text).color(red)))
+}
+
+/// A switch at the right of its label.
+pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str, explanation: &str) -> bool {
+    let colors = palette(ui);
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width((ui.available_width() - 60.0).max(100.0));
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(strong(label, 14.0));
+            ui.label(RichText::new(explanation).small().color(colors.muted));
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let (area, mut response) =
+                ui.allocate_exact_size(egui::vec2(42.0, 24.0), egui::Sense::click());
+            if response.clicked() {
+                *on = !*on;
+                changed = true;
+                response.mark_changed();
+            }
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *on, label)
+            });
+            let how = ui.ctx().animate_bool(response.id, *on);
+            let track = if *on { colors.fill } else { colors.border };
+            let painter = ui.painter();
+            painter.rect_filled(area, CornerRadius::same(12), track);
+            if response.has_focus() || response.hovered() {
+                painter.rect_stroke(
+                    area.expand(2.0),
+                    CornerRadius::same(14),
+                    Stroke::new(1.0_f32, colors.accent),
+                    StrokeKind::Outside,
+                );
+            }
+            let x = egui::lerp(area.left() + 12.0..=area.right() - 12.0, how);
+            painter.circle_filled(egui::pos2(x, area.center().y), 9.0, Color32::WHITE);
+        });
+    });
+    changed
+}
+
+/// A small rounded label: what it is about and how it is.
+pub fn chip(ui: &mut Ui, name: &str, value: &str) {
+    let colors = palette(ui);
+    Frame::new()
+        .fill(colors.sunken)
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(Margin::symmetric(10, 4))
+        .show(ui, |ui| {
+            ui.spacing_mut().interact_size.y = 0.0;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(RichText::new(name).small().color(colors.muted));
+                ui.label(strong(value, 12.0));
+            });
+        });
+}
+
+/// The state of the connection in large letters, with a ring of its colour.
+pub fn hero(ui: &mut Ui, color: Color32, state: &str, details: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 14.0;
+        let (ring, _) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::hover());
+        let painter = ui.painter();
+        painter.circle_filled(ring.center(), 22.0, color.gamma_multiply(0.16));
+        painter.circle_filled(ring.center(), 8.0, color);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            if details.is_empty() {
+                ui.add_space(9.0);
+            }
+            ui.label(strong(state, 21.0));
+            if !details.is_empty() {
+                let text = RichText::new(details).color(palette(ui).muted);
+                ui.add(egui::Label::new(text).wrap());
+            }
+        });
+    });
+}
+
+/// One number or word below its name.
+pub fn stat(ui: &mut Ui, name: &str, value: &str) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        ui.label(RichText::new(name).small().color(palette(ui).muted));
+        ui.label(strong(value, 14.0));
+    });
+}
+
 pub fn input(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
     ui.add(
         egui::TextEdit::singleline(text)
             .hint_text(hint)
-            .margin(Margin::symmetric(10, 8))
+            .margin(Margin::symmetric(12, 10))
             .desired_width(f32::INFINITY),
     )
 }
@@ -119,9 +203,9 @@ pub fn input(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
 /// A link or code on a dark field, with a button that copies it.
 pub fn copy_box(ui: &mut Ui, text: &str, size: f32, button: &str) {
     Frame::new()
-        .fill(ui.visuals().extreme_bg_color)
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(12, 10))
+        .fill(palette(ui).sunken)
+        .corner_radius(CornerRadius::same(CONTROL_RADIUS))
+        .inner_margin(Margin::symmetric(14, 12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.add(egui::Label::new(RichText::new(text).monospace().size(size).strong()).wrap());
@@ -131,36 +215,28 @@ pub fn copy_box(ui: &mut Ui, text: &str, size: f32, button: &str) {
     }
 }
 
-/// One row of the status card: a coloured dot, what it is about, and how it is.
-pub fn status_block(ui: &mut Ui, color: Color32, name: &str, state: &str, details: &str) {
-    ui.spacing_mut().item_spacing.y = 3.0;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        let (dot, _) = ui.allocate_exact_size(egui::vec2(10.0, 14.0), egui::Sense::hover());
-        ui.painter().circle_filled(dot.center(), 5.0, color);
-        ui.label(RichText::new(name).small().color(GREY));
-    });
-    ui.label(RichText::new(state).size(16.0).strong());
-    if !details.is_empty() {
-        ui.label(RichText::new(details).small().color(GREY));
-    }
-}
-
 pub struct Tab<'a> {
     pub name: &'a str,
     pub explanation: &'a str,
     pub running: bool,
 }
 
+/// Tabs as one control with the chosen part raised.
 pub fn tab_bar(ui: &mut Ui, tabs: &[Tab<'_>], selected: usize) -> usize {
+    let colors = palette(ui);
     let mut chosen = selected;
-    let width = ui.available_width() / tabs.len() as f32;
     let (bar, _) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 56.0), egui::Sense::hover());
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 54.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(bar, CornerRadius::same(CARD_RADIUS), colors.sunken);
+    let inner = bar.shrink(4.0);
+    let width = inner.width() / tabs.len() as f32;
     for (index, tab) in tabs.iter().enumerate() {
-        let left = bar.left() + width * index as f32;
-        let area =
-            egui::Rect::from_min_size(egui::pos2(left, bar.top()), egui::vec2(width, bar.height()));
+        let left = inner.left() + width * index as f32;
+        let area = egui::Rect::from_min_size(
+            egui::pos2(left, inner.top()),
+            egui::vec2(width, inner.height()),
+        );
         let response = ui
             .interact(area, ui.id().with(("tab", index)), egui::Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -177,41 +253,43 @@ pub fn tab_bar(ui: &mut Ui, tabs: &[Tab<'_>], selected: usize) -> usize {
         }
         let active = index == selected;
         let painter = ui.painter();
-        if response.hovered() || response.has_focus() {
-            let fill = ui.visuals().widgets.hovered.weak_bg_fill;
-            painter.rect_filled(area.shrink(2.0), CornerRadius::same(8), fill);
+        let radius = CornerRadius::same(CARD_RADIUS - 3);
+        if active {
+            painter.rect(
+                area,
+                radius,
+                colors.surface,
+                Stroke::new(1.0_f32, colors.border),
+                StrokeKind::Inside,
+            );
+        } else if response.hovered() {
+            painter.rect_filled(area, radius, colors.surface.gamma_multiply(0.45));
         }
-        let color = if active {
-            ACCENT
-        } else {
-            ui.visuals().text_color()
-        };
+        if response.has_focus() {
+            let ring = Stroke::new(1.5_f32, colors.accent);
+            painter.rect_stroke(area, radius, ring, StrokeKind::Inside);
+        }
+        let color = if active { colors.accent } else { colors.text };
         let name = painter.text(
-            area.center_top() + egui::vec2(0.0, 9.0),
+            area.center_top() + egui::vec2(0.0, 6.0),
             egui::Align2::CENTER_TOP,
             tab.name,
-            FontId::proportional(18.0),
+            semibold(15.0),
             color,
         );
         if tab.running {
-            painter.circle_filled(name.right_center() + egui::vec2(10.0, 0.0), 4.0, GREEN);
+            painter.circle_filled(
+                name.right_center() + egui::vec2(9.0, 0.0),
+                3.5,
+                colors.green,
+            );
         }
         painter.text(
-            area.center_top() + egui::vec2(0.0, 32.0),
+            area.center_top() + egui::vec2(0.0, 27.0),
             egui::Align2::CENTER_TOP,
             tab.explanation,
-            FontId::proportional(12.0),
-            GREY,
-        );
-        let (thickness, line) = if active {
-            (3.0, ACCENT)
-        } else {
-            (1.0, GREY.gamma_multiply(0.35))
-        };
-        painter.rect_filled(
-            egui::Rect::from_min_max(area.left_bottom() - egui::vec2(0.0, thickness), area.max),
-            CornerRadius::ZERO,
-            line,
+            egui::FontId::proportional(11.5),
+            colors.muted,
         );
     }
     chosen
@@ -230,17 +308,20 @@ pub fn password_form(ui: &mut Ui, form: &mut PasswordForm, new: bool) -> Option<
             egui::TextEdit::singleline(text)
                 .password(true)
                 .hint_text(hint)
-                .margin(Margin::symmetric(10, 8))
+                .margin(Margin::symmetric(12, 10))
                 .desired_width(f32::INFINITY),
         )
     };
     let mut entered = field(ui, &mut form.first, "Password").lost_focus();
     if new {
         entered = field(ui, &mut form.second, "The same password again").lost_focus();
-        ui.label(RichText::new("At least 8 characters. It cannot be recovered.").color(GREY));
+        ui.label(
+            RichText::new("At least 8 characters. It cannot be recovered.")
+                .color(palette(ui).muted),
+        );
     }
     if form.wrong {
-        ui.colored_label(RED, "That did not work, is the password right?");
+        ui.colored_label(palette(ui).red, "That did not work, is the password right?");
     }
     let complete = if new {
         form.first.len() >= 8 && form.first == form.second
@@ -285,9 +366,8 @@ fn network_rows(ui: &mut Ui, shared: &mut Vec<String>, editable: bool) -> bool {
     shared.retain(|network| {
         let mut keep = true;
         Frame::new()
-            .fill(ui.visuals().extreme_bg_color)
-            .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-            .corner_radius(CornerRadius::same(8))
+            .fill(palette(ui).sunken)
+            .corner_radius(CornerRadius::same(CONTROL_RADIUS))
             .inner_margin(Margin::symmetric(12, 4))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -299,7 +379,7 @@ fn network_rows(ui: &mut Ui, shared: &mut Vec<String>, editable: bool) -> bool {
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
                             ui.set_min_width(66.0);
-                            ui.label(RichText::new(kind).color(ACCENT).strong());
+                            ui.label(RichText::new(kind).color(palette(ui).accent).strong());
                         },
                     );
                     ui.monospace(network.trim_end_matches("/32"));
@@ -307,7 +387,9 @@ fn network_rows(ui: &mut Ui, shared: &mut Vec<String>, editable: bool) -> bool {
                         keep = !(editable && ui.small_button("Remove").clicked());
                         if !device {
                             let text = RichText::new(networks::describe(network));
-                            ui.add(egui::Label::new(text.small().color(GREY)).truncate());
+                            ui.add(
+                                egui::Label::new(text.small().color(palette(ui).muted)).truncate(),
+                            );
                         }
                     });
                 });
@@ -325,10 +407,10 @@ pub fn network_editor(
 ) -> bool {
     let mut changed = network_rows(ui, shared, editable);
     if shared.is_empty() {
-        ui.label(RichText::new("Nothing yet.").color(GREY));
+        ui.label(RichText::new("Nothing yet.").color(palette(ui).muted));
     }
     if !editable {
-        ui.label(RichText::new("Close the connection to change this.").color(GREY));
+        ui.label(RichText::new("Close the connection to change this.").color(palette(ui).muted));
         return changed;
     }
     ui.add_space(4.0);
@@ -350,7 +432,7 @@ pub fn network_editor(
                     .hint_text(hint)
                     .char_limit(18)
                     .font(egui::TextStyle::Monospace)
-                    .margin(Margin::symmetric(10, 8))
+                    .margin(Margin::symmetric(12, 10))
                     .desired_width(150.0),
             );
             if form.whole && !form.address.contains('/') {
@@ -367,7 +449,7 @@ pub fn network_editor(
             let ready = accept(form, shared).is_ok();
             let clicked = primary(ui, ready, "Add").clicked();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(count).small().color(GREY));
+                ui.label(RichText::new(count).small().color(palette(ui).muted));
             });
             (field, clicked)
         })
@@ -389,20 +471,21 @@ pub fn network_editor(
                 let entries = if replaced == 1 { "entry" } else { "entries" };
                 text.push_str(&format!(", replaces {replaced} {entries} inside it"));
             }
-            ui.colored_label(GREEN, text);
+            ui.colored_label(palette(ui).green, text);
             Some(entry)
         }
         Err(_) if form.address.is_empty() => {
             ui.label(
                 RichText::new("Only addresses of private networks.")
                     .small()
-                    .color(GREY),
+                    .color(palette(ui).muted),
             );
             None
         }
         Err(problem) => {
             let typing = field.has_focus() && form.address.matches('.').count() < 3;
-            ui.colored_label(if typing { GREY } else { RED }, problem);
+            let colors = palette(ui);
+            ui.colored_label(if typing { colors.muted } else { colors.red }, problem);
             None
         }
     };

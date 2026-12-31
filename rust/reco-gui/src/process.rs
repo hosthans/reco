@@ -117,7 +117,7 @@ fn problem_text(key: &str) -> Option<(&'static str, &'static str)> {
         "code-expired" => ("Link expired", "Send the client the new link."),
         "no-network-device" => (
             "No network device",
-            "Install reco with its installer, or switch on test mode under Advanced.",
+            "Install reco with its installer, or switch on test mode in Settings.",
         ),
         _ => return None,
     })

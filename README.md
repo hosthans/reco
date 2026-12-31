@@ -79,8 +79,10 @@ shows none, and closing ends reco.
 
 ### Without someone at the host
 
-On the tab **Host** you can set up an authenticator app (TOTP): scan the QR code once, then the client types the
-code of the app or the one that the host shows. In a terminal: `reco authenticator new`, then
+On the tab **Host**, under **Settings**, you can set up an authenticator app (TOTP): scan the QR code once, then the client types the
+code of the app or the one that the host shows. Any app for time based codes works
+(TOTP, SHA-1, 6 digits), for example Aegis, 2FAS, Ente Auth, FreeOTP, Google Authenticator, Microsoft
+Authenticator, 1Password, Bitwarden or Apple Passwords. In a terminal: `reco authenticator new`, then
 `reco authenticator confirm <code>`. After 10 wrong codes in a row, codes are locked for an hour, and twice as long each
 further time. Keep the app on your phone, not on the client.
 

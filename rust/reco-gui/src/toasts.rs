@@ -6,7 +6,7 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, Frame, Margin, RichText, Sense, Stroke, vec2,
 };
 
-use crate::widgets::{ACCENT, GREEN, RED, YELLOW};
+use crate::theme::{Palette, palette, strong};
 
 const MOST: usize = 4;
 const WIDTH: f32 = 290.0;
@@ -21,12 +21,12 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn color(self) -> Color32 {
+    fn color(self, colors: Palette) -> Color32 {
         match self {
-            Self::Info => ACCENT,
-            Self::Success => GREEN,
-            Self::Warning => YELLOW,
-            Self::Error => RED,
+            Self::Info => colors.accent,
+            Self::Success => colors.green,
+            Self::Warning => colors.yellow,
+            Self::Error => colors.red,
         }
     }
 
@@ -91,28 +91,38 @@ impl Toasts {
         let mut held = None;
         egui::Area::new(egui::Id::new("toasts"))
             .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -16.0))
-            .order(egui::Order::Foreground)
+            .order(egui::Order::Tooltip)
             .show(context, |ui| {
                 for toast in &self.list {
                     let age = now.duration_since(toast.shown).as_secs_f32();
                     let left = toast.until.duration_since(now).as_secs_f32();
                     ui.set_opacity((age.min(left) / FADE).clamp(0.05, 1.0));
-                    let color = toast.kind.color();
+                    let color = toast.kind.color(palette(ui));
                     let response = Frame::new()
                         .fill(ui.visuals().window_fill)
-                        .stroke(Stroke::new(1.0_f32, color.gamma_multiply(0.55)))
-                        .corner_radius(CornerRadius::same(8))
+                        .stroke(Stroke::new(1.0_f32, ui.visuals().window_stroke.color))
+                        .corner_radius(CornerRadius::same(12))
                         .shadow(ui.visuals().popup_shadow)
-                        .inner_margin(Margin::symmetric(14, 10))
+                        .inner_margin(Margin {
+                            left: 18,
+                            right: 14,
+                            top: 11,
+                            bottom: 11,
+                        })
                         .show(ui, |ui| {
                             ui.set_width(WIDTH);
                             ui.spacing_mut().item_spacing.y = 3.0;
-                            ui.label(RichText::new(&toast.title).strong().color(color));
+                            ui.label(strong(&toast.title, 14.0));
                             if !toast.text.is_empty() {
                                 ui.label(RichText::new(&toast.text).small());
                             }
                         })
-                        .response
+                        .response;
+                    // A bar in the colour of the kind at the left edge.
+                    let edge = response.rect.shrink2(vec2(8.0, 10.0));
+                    let bar = egui::Rect::from_min_size(edge.min, vec2(3.0, edge.height()));
+                    ui.painter().rect_filled(bar, CornerRadius::same(2), color);
+                    let response = response
                         .interact(Sense::click())
                         .on_hover_text("Click to close");
                     if response.clicked() {

@@ -10,10 +10,10 @@ use std::{
 };
 
 use eframe::egui::{self, RichText};
+use reco_gui::theme::{CARD_RADIUS, apply_theme, palette, strong};
 use reco_gui::widgets::{
-    ACCENT, GREEN, GREY, NetworkForm, PasswordForm, RED, YELLOW, app_icon, apply_theme, card,
-    copy_box, input, load_mark, mark, network_editor, password_form, primary, qr_code, secondary,
-    title,
+    NetworkForm, PasswordForm, app_icon, card, chip, copy_box, danger, hero, input, load_mark,
+    mark, network_editor, password_form, primary, qr_code, secondary, stat, title, toggle,
 };
 use reco_gui::{
     autostart, link,
@@ -24,7 +24,7 @@ use reco_gui::{
     system::{forwarding_is_on, traffic},
     toasts::{Kind, Toasts},
     tray,
-    widgets::{self, status_block, tab_bar},
+    widgets::{self, tab_bar},
 };
 
 const CONTENT_WIDTH: f32 = 700.0;
@@ -67,6 +67,7 @@ struct App {
     retry_at: Instant,
     retry_after: Duration,
     start_minimized: bool,
+    settings_open: bool,
 }
 
 const FIRST_RETRY: Duration = Duration::from_secs(10);
@@ -99,6 +100,27 @@ fn args(words: &[&str], state: &Path) -> Vec<OsString> {
     args
 }
 
+fn on_off(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
+/// What is set up, at a glance. It is changed in the settings.
+fn summary(ui: &mut egui::Ui, parts: &[(&str, String)]) {
+    ui.horizontal_wrapped(|ui| {
+        for (name, value) in parts {
+            chip(ui, name, value);
+        }
+    });
+}
+
+/// Any app for time based codes works (TOTP with SHA-1, 6 digits, 30 seconds).
+fn compatible_apps(ui: &mut egui::Ui) {
+    let apps = "For example: Aegis, 2FAS, Ente Auth, FreeOTP, Google Authenticator, Microsoft \
+                Authenticator, 1Password, Bitwarden, Apple Passwords.";
+    ui.label(strong("Compatible apps", 13.0));
+    ui.label(RichText::new(apps).small().color(palette(ui).muted));
+}
+
 fn log_view(ui: &mut egui::Ui, process: &mut Process) {
     egui::CollapsingHeader::new("Details").show(ui, |ui| {
         card(ui, None, |ui| {
@@ -108,7 +130,7 @@ fn log_view(ui: &mut egui::Ui, process: &mut Process) {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     if process.log.is_empty() {
-                        ui.label(RichText::new("Nothing yet.").color(GREY));
+                        ui.label(RichText::new("Nothing yet.").color(palette(ui).muted));
                     }
                     for line in &process.log {
                         ui.monospace(line);
@@ -125,7 +147,7 @@ fn megabytes(bytes: u64) -> String {
     format!("{}.{} MB", bytes / 1_000_000, bytes % 1_000_000 / 100_000)
 }
 
-/// Where we are connected to: the relay and the other computer.
+/// Where we are connected to: the other computer in large, the relay and numbers below.
 fn status_panel(
     ui: &mut egui::Ui,
     process: &Process,
@@ -136,59 +158,79 @@ fn status_panel(
     let (other_name, other_address) = other;
     let running = process.running();
     let state = &process.state;
-    card(ui, state.connected().then_some(GREEN), |ui| {
-        ui.columns(2, |columns| {
-            let (color, text) = match state.relay {
-                _ if !running => (GREY, "Not in use"),
-                RelayState::Online => (GREEN, "Online"),
-                RelayState::Connecting => (YELLOW, "Connecting ..."),
-                RelayState::Offline => (RED, "Not reachable, still trying"),
+    let colors = palette(ui);
+    let (relay_color, relay_text) = match state.relay {
+        _ if !running => (colors.muted, "Not in use"),
+        RelayState::Online => (colors.green, "Online"),
+        RelayState::Connecting => (colors.yellow, "Connecting ..."),
+        RelayState::Offline => (colors.red, "Not reachable, still trying"),
+    };
+    let relay_is_fine = state.relay == RelayState::Online;
+    let healthy = state.connected() && relay_is_fine;
+    card(ui, healthy.then_some(colors.green), |ui| {
+        let since = state.connected_since;
+        if since.is_some() {
+            let details = format!("With the {other_name}, encrypted end to end");
+            hero(ui, colors.green, "Connected", &details);
+        } else {
+            let (color, text) = if running {
+                (colors.yellow, format!("Waiting for the {other_name}"))
+            } else if process.status.starts_with("failed") {
+                (colors.red, "Ended with an error".to_string())
+            } else {
+                (colors.muted, "Not connected".to_string())
             };
-            let mut name = relay
+            let failed = !running && process.status.starts_with("failed");
+            let advice = state
+                .problem
+                .or(process.failure.as_deref())
+                .unwrap_or(if failed {
+                    "See Details in Settings."
+                } else {
+                    ""
+                });
+            hero(ui, color, &text, advice);
+        }
+        ui.add_space(6.0);
+        ui.separator();
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 16.0), egui::Sense::hover());
+            ui.painter().circle_filled(dot.center(), 4.0, relay_color);
+            ui.label(strong(format!("Relay: {relay_text}"), 13.0));
+            let mut address = relay
                 .unwrap_or("The address comes with the link")
                 .to_string();
-            let online = running && state.relay == RelayState::Online;
-            if let Some(latency) = state.latency.filter(|_| online) {
-                name.push_str(&format!("  |  answers in {latency} ms"));
+            if let Some(latency) = state.latency.filter(|_| running && relay_is_fine) {
+                address.push_str(&format!("  ·  {latency} ms"));
             }
-            status_block(&mut columns[0], color, "Relay", text, &name);
-
-            let ui = &mut columns[1];
-            let Some(since) = state.connected_since else {
-                let (color, text) = if running {
-                    (YELLOW, format!("Waiting for the {other_name}"))
-                } else if process.status.starts_with("failed") {
-                    (RED, "Ended with an error, see Details".to_string())
-                } else {
-                    (GREY, "Not connected".to_string())
-                };
-                let advice = state.problem.or(process.failure.as_deref()).unwrap_or("");
-                status_block(ui, color, "Connection", &text, advice);
-                return;
-            };
-            let seconds = since.elapsed().as_secs();
-            let mut details = format!(
-                "{} {}  |  {}:{:02}:{:02}",
-                other_name,
-                state.peer.as_deref().unwrap_or("?"),
+            let text = RichText::new(address).small().color(colors.muted);
+            ui.add(egui::Label::new(text).truncate());
+        });
+        let Some(since) = since else {
+            return;
+        };
+        let seconds = since.elapsed().as_secs();
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 28.0;
+            let time = format!(
+                "{}:{:02}:{:02}",
                 seconds / 3600,
                 seconds / 60 % 60,
                 seconds % 60
             );
+            stat(ui, "Since", &time);
             if test_mode {
-                details.push_str("  |  test mode");
-            } else {
-                details.push_str(&format!("  |  address {other_address}"));
-                let device = state.device.as_deref().unwrap_or("reco0");
-                if let Some((received, sent)) = state.traffic.or_else(|| traffic(device)) {
-                    details.push_str(&format!(
-                        "  |  received {}, sent {}",
-                        megabytes(received),
-                        megabytes(sent)
-                    ));
-                }
+                stat(ui, "Mode", "Test mode");
+                return;
             }
-            status_block(ui, GREEN, "Connection", "Connected", &details);
+            stat(ui, "Address", other_address);
+            let device = state.device.as_deref().unwrap_or("reco0");
+            if let Some((received, sent)) = state.traffic.or_else(|| traffic(device)) {
+                stat(ui, "Received", &megabytes(received));
+                stat(ui, "Sent", &megabytes(sent));
+            }
         });
     });
 }
@@ -237,6 +279,7 @@ impl App {
             retry_after: FIRST_RETRY,
             // The password prompt has to be seen.
             start_minimized: background && locked.is_none(),
+            settings_open: false,
         }
     }
 
@@ -338,32 +381,32 @@ impl App {
             title(
                 ui,
                 "Without someone at this computer",
-                "An authenticator app on your phone gives the client its code, and reco can open \
-                 this host by itself.",
+                "reco can open this host by itself, and your phone can give the client its code.",
             );
+            ui.add_space(8.0);
             let mut on = self.autostart;
-            if ui
-                .checkbox(&mut on, "Start reco when I sign in and open this host")
-                .changed()
-            {
+            if toggle(
+                ui,
+                &mut on,
+                "Open this host when I sign in",
+                "After a restart, the host is open once you have signed in.",
+            ) {
                 if let Err(error) = autostart::set(on) {
                     self.toasts
                         .add(Kind::Error, "Autostart not changed", &error.to_string());
                 }
                 self.autostart = autostart::is_on();
             }
-            ui.label(
-                RichText::new("After a restart, the host is open once you have signed in.")
-                    .small()
-                    .color(GREY),
-            );
+            ui.add_space(4.0);
             ui.separator();
+            ui.add_space(4.0);
+            ui.label(strong("Authenticator app", 14.0));
             ui.add_enabled_ui(idle, |ui| self.authenticator_form(ui, &state));
             if !idle {
                 ui.label(
                     RichText::new("Close the connection to change the authenticator.")
                         .small()
-                        .color(GREY),
+                        .color(palette(ui).muted),
                 );
             }
         });
@@ -371,6 +414,7 @@ impl App {
 
     fn authenticator_form(&mut self, ui: &mut egui::Ui, state: &Path) {
         if let Some(uri) = self.new_secret.clone() {
+            compatible_apps(ui);
             ui.label("1. Scan this with your authenticator app, or type the key into it.");
             qr_code(ui, &uri);
             let key = uri.split_once("secret=").map_or("", |parts| parts.1);
@@ -380,7 +424,7 @@ impl App {
             self.app_code.retain(|c| c.is_ascii_digit());
             self.app_code.truncate(6);
             if let Some(failure) = &self.app_failure {
-                ui.colored_label(RED, failure);
+                ui.colored_label(palette(ui).red, failure);
             }
             ui.horizontal(|ui| {
                 if primary(ui, self.app_code.len() == 6, "Confirm").clicked() {
@@ -408,11 +452,14 @@ impl App {
             });
         } else if self.host_stored.authenticator {
             ui.label("Authenticator app is on: the client types its code or the one shown here.");
-            if secondary(ui, true, "Turn off the authenticator").clicked() {
+            if danger(ui, true, "Turn off the authenticator").clicked() {
                 self.change_authenticator(state, "off");
             }
-        } else if secondary(ui, true, "Set up an authenticator app").clicked() {
-            self.change_authenticator(state, "new");
+        } else {
+            compatible_apps(ui);
+            if secondary(ui, true, "Set up an authenticator app").clicked() {
+                self.change_authenticator(state, "new");
+            }
         }
     }
 
@@ -443,7 +490,7 @@ impl App {
         let target = link::parse_invite(&self.invite)
             .map(|(relay, code)| (relay.to_string(), code.to_string()));
         if !self.invite.trim().is_empty() && target.is_none() {
-            ui.colored_label(RED, link::problem(&self.invite, true));
+            ui.colored_label(palette(ui).red, link::problem(&self.invite, true));
         }
         let ready = !self.host.running() && target.is_some();
         if primary(ui, ready, "Set up this host").clicked()
@@ -469,7 +516,6 @@ impl App {
                 );
                 self.setup_form(ui, wake);
             });
-            log_view(ui, &mut self.host);
             return;
         };
         let state = self.data.join("host");
@@ -485,13 +531,13 @@ impl App {
         );
 
         if let Some(fingerprint) = self.host.state.approve.clone() {
-            card(ui, Some(YELLOW), |ui| {
+            card(ui, Some(palette(ui).yellow), |ui| {
                 title(
                     ui,
                     "A client wants to pair",
                     "Allow only if the client shows the same number.",
                 );
-                ui.label(RichText::new(&fingerprint).monospace().size(24.0).strong());
+                ui.label(RichText::new(&fingerprint).monospace().size(24.0));
                 ui.horizontal(|ui| {
                     let allow = primary(ui, true, "Allow").clicked();
                     let reject = secondary(ui, true, "Reject").clicked();
@@ -503,13 +549,13 @@ impl App {
             });
         }
         if let Some(code) = self.host.state.connection_code.clone() {
-            card(ui, Some(ACCENT), |ui| {
+            card(ui, Some(palette(ui).fill), |ui| {
                 title(ui, "Type this code on the client", "");
                 let spaced = match code.split_at_checked(3) {
                     Some((first, second)) => format!("{first} {second}"),
                     None => code,
                 };
-                ui.label(RichText::new(spaced).monospace().size(38.0).strong());
+                ui.label(RichText::new(spaced).monospace().size(40.0));
             });
         }
 
@@ -560,6 +606,42 @@ impl App {
         });
 
         network_hint(ui, &self.host);
+        if !self.host_networks.is_empty() && !forwarding_is_on() {
+            ui.colored_label(
+                palette(ui).yellow,
+                if cfg!(windows) {
+                    "Sharing is off. Run once as administrator:  reco share on"
+                } else if cfg!(target_os = "macos") {
+                    "Forwarding is off. Run once:  sudo reco-share on"
+                } else {
+                    "Forwarding is off. Run once:  sudo systemctl enable --now reco-share"
+                },
+            );
+        }
+        summary(
+            ui,
+            &[
+                ("Shared devices", self.host_networks.len().to_string()),
+                (
+                    "Authenticator",
+                    on_off(self.host_stored.authenticator).into(),
+                ),
+                ("Autostart", on_off(self.autostart).into()),
+            ],
+        );
+    }
+
+    fn host_settings(&mut self, ui: &mut egui::Ui, wake: &Wake) {
+        let set_up = self.host_stored.relay.is_some();
+        if !set_up {
+            ui.colored_label(
+                palette(ui).yellow,
+                "This computer is not set up as a host yet. What you choose here counts once it is.",
+            );
+        }
+        let state = self.data.join("host");
+        let paired = self.host_stored.paired || self.host.state.connected();
+        let idle = !self.host.running();
         card(ui, None, |ui| {
             title(
                 ui,
@@ -570,26 +652,13 @@ impl App {
             if network_editor(ui, &mut self.network_form, &mut self.host_networks, idle) {
                 save_networks(&state, &self.host_networks);
             }
-            if !self.host_networks.is_empty() && !forwarding_is_on() {
-                ui.colored_label(
-                    YELLOW,
-                    if cfg!(windows) {
-                        "Sharing is off. Run once as administrator:  reco share on"
-                    } else if cfg!(target_os = "macos") {
-                        "Forwarding is off. Run once:  sudo reco-share on"
-                    } else {
-                        "Forwarding is off. Run once:  sudo systemctl enable --now reco-share"
-                    },
-                );
-            }
         });
         self.unattended_card(ui);
-        if !paired && idle {
+        if set_up && !paired && idle {
             ui.collapsing("Use another relay", |ui| {
                 card(ui, None, |ui| self.setup_form(ui, wake));
             });
         }
-        log_view(ui, &mut self.host);
     }
 
     fn client_tab(&mut self, ui: &mut egui::Ui, wake: &Wake) {
@@ -604,7 +673,7 @@ impl App {
         );
 
         if self.client.state.code_needed {
-            card(ui, Some(ACCENT), |ui| {
+            card(ui, Some(palette(ui).fill), |ui| {
                 title(
                     ui,
                     "Enter the code",
@@ -648,7 +717,7 @@ impl App {
                             self.client
                                 .start("reco", &args(&words, &state), Arc::clone(wake));
                         }
-                        if secondary(ui, true, "Forget this host").clicked() {
+                        if danger(ui, true, "Forget this host").clicked() {
                             self.client
                                 .start("reco", &args(&["unpair"], &state), Arc::clone(wake));
                         }
@@ -667,7 +736,7 @@ impl App {
             let target = link::parse(&self.link)
                 .map(|(relay, code, shared)| (relay.to_string(), code.to_string(), shared));
             if !self.link.trim().is_empty() && target.is_none() {
-                ui.colored_label(RED, link::problem(&self.link, false));
+                ui.colored_label(palette(ui).red, link::problem(&self.link, false));
             }
             if idle && let Some((_, _, shared)) = &target {
                 ask_for_networks(ui, shared, &mut self.agreed_link, &self.link);
@@ -700,26 +769,113 @@ impl App {
 
         network_hint(ui, &self.client);
         if self.client_stored.paired {
+            let count = self.client_networks.len().to_string();
+            summary(ui, &[("Devices behind the host", count)]);
+        }
+    }
+
+    fn client_settings(&mut self, ui: &mut egui::Ui) {
+        ui.label(
+            RichText::new("Autostart and the authenticator app are settings of the host.")
+                .color(palette(ui).muted),
+        );
+        if secondary(ui, true, "Show the settings of the host").clicked() {
+            self.tab = Tab::Host;
+        }
+        if !self.client_stored.paired {
             card(ui, None, |ui| {
                 title(
                     ui,
                     "Devices behind the host",
-                    "Use their normal addresses. The host has to allow the same ones.",
+                    "You can change them after you have joined a host. Its link brings the first ones.",
                 );
-                if network_editor(ui, &mut self.network_form, &mut self.client_networks, idle) {
-                    save_networks(&state, &self.client_networks);
-                }
             });
+            return;
         }
-        log_view(ui, &mut self.client);
+        let state = self.data.join("client");
+        let idle = !self.client.running();
+        card(ui, None, |ui| {
+            title(
+                ui,
+                "Devices behind the host",
+                "Use their normal addresses. The host has to allow the same ones.",
+            );
+            if network_editor(ui, &mut self.network_form, &mut self.client_networks, idle) {
+                save_networks(&state, &self.client_networks);
+            }
+        });
+    }
+
+    fn settings(&mut self, context: &egui::Context, wake: &Wake) {
+        if !self.settings_open {
+            return;
+        }
+        let screen = context.content_rect().size();
+        let style = context.global_style();
+        let colors = reco_gui::theme::palette_of(style.visuals.dark_mode);
+        let frame = egui::Frame::popup(&style)
+            .fill(colors.background)
+            .corner_radius(egui::CornerRadius::same(CARD_RADIUS + 4))
+            .inner_margin(egui::Margin::same(20));
+        let modal = egui::Modal::new(egui::Id::new("settings"))
+            .frame(frame)
+            .backdrop_color(egui::Color32::from_black_alpha(120));
+        let response = modal.show(context, |ui| {
+            ui.set_width((screen.x - 72.0).min(600.0));
+            let mut close = false;
+            ui.horizontal(|ui| {
+                let side = match self.tab {
+                    Tab::Host => "Settings of the host",
+                    Tab::Client => "Settings of the client",
+                };
+                ui.label(strong(side, 19.0));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    close = primary(ui, true, "Done").clicked();
+                });
+            });
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical()
+                .max_height(screen.y - 170.0)
+                .min_scrolled_height(screen.y - 170.0)
+                .show(ui, |ui| {
+                    match self.tab {
+                        Tab::Host => self.host_settings(ui, wake),
+                        Tab::Client => self.client_settings(ui),
+                    }
+                    self.advanced(ui);
+                    log_view(
+                        ui,
+                        match self.tab {
+                            Tab::Host => &mut self.host,
+                            Tab::Client => &mut self.client,
+                        },
+                    );
+                });
+            close
+        });
+        if response.inner || response.should_close() {
+            self.settings_open = false;
+        }
     }
 
     fn header(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            mark(ui, &self.mark, 22.0);
-            ui.label(RichText::new("reco").size(22.0).strong());
-            ui.label(RichText::new("encrypted tunnel").small().color(GREY));
+            mark(ui, &self.mark, 24.0);
+            ui.label(strong("reco", 22.0));
+            ui.label(
+                RichText::new("encrypted tunnel")
+                    .small()
+                    .color(palette(ui).muted),
+            );
+            if self.locked.is_none() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if secondary(ui, true, "⚙  Settings").clicked() {
+                        self.settings_open = true;
+                    }
+                });
+            }
         });
+        ui.add_space(6.0);
     }
 
     fn tabs(&mut self, ui: &mut egui::Ui) {
@@ -742,7 +898,7 @@ impl App {
         };
     }
 
-    fn footer(&mut self, ui: &mut egui::Ui) {
+    fn advanced(&mut self, ui: &mut egui::Ui) {
         let idle = !self.host.running() && !self.client.running();
         ui.collapsing("Advanced", |ui| {
             ui.add_enabled(
@@ -753,9 +909,15 @@ impl App {
                 ),
             );
         });
+    }
+
+    fn footer(&mut self, ui: &mut egui::Ui) {
         let notice =
             "No warranty, no liability: you use reco at your own risk. Apache License 2.0.";
-        ui.label(RichText::new(notice).small().color(GREY));
+        ui.add_space(8.0);
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new(notice).small().color(palette(ui).muted));
+        });
     }
 
     /// One frame of the window.
@@ -775,7 +937,7 @@ impl App {
         }
 
         egui::Frame::central_panel(ui.style())
-            .inner_margin(egui::Margin::same(20))
+            .inner_margin(egui::Margin::same(24))
             .show(ui, |ui| {
                 let width = ui.available_width().min(CONTENT_WIDTH);
                 let side = (ui.available_width() - width) / 2.0;
@@ -811,6 +973,7 @@ impl App {
                         });
                     });
             });
+        self.settings(ui.ctx(), &wake);
         self.toasts.show(ui.ctx());
     }
 }
@@ -821,7 +984,7 @@ fn ask_for_networks(ui: &mut egui::Ui, shared: &[String], agreed_link: &mut Stri
         return;
     }
     ui.colored_label(
-        YELLOW,
+        palette(ui).yellow,
         "This link also wants these addresses to go through the host:",
     );
     for network in shared {
@@ -832,7 +995,7 @@ fn ask_for_networks(ui: &mut egui::Ui, shared: &[String], agreed_link: &mut Stri
             "Your computer then reaches these addresses through the host instead of your own \
              network. Agree only if you expect them.",
         )
-        .color(GREY),
+        .color(palette(ui).muted),
     );
     let mut agreed = agreed_link == link.trim();
     if ui
@@ -855,14 +1018,14 @@ fn save_networks(state: &Path, shared: &[String]) {
 
 fn network_hint(ui: &mut egui::Ui, process: &Process) {
     if process.state.no_network_device {
-        card(ui, Some(RED), |ui| {
+        card(ui, Some(palette(ui).red), |ui| {
             title(
                 ui,
                 "No permission for the network device",
                 if cfg!(any(target_os = "macos", windows)) {
-                    "Install reco with its installer, or switch on test mode below."
+                    "Install reco with its installer, or switch on test mode in Settings."
                 } else {
-                    "Install reco with packaging/install.sh, or switch on test mode below."
+                    "Install reco with packaging/install.sh, or switch on test mode in Settings."
                 },
             );
         });

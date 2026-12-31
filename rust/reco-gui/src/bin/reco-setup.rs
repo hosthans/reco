@@ -6,10 +6,8 @@ use std::{ffi::OsString, path::PathBuf, sync::Arc};
 use eframe::egui::{self, RichText};
 use reco_gui::{
     process::{Process, Unlock, Wake, set_password, unlock},
-    widgets::{
-        GREEN, GREY, PasswordForm, RED, app_icon, apply_theme, card, password_form, primary,
-        secondary, title,
-    },
+    theme::{apply_theme, palette},
+    widgets::{PasswordForm, app_icon, card, password_form, primary, secondary, title},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -102,7 +100,7 @@ impl Setup {
                     );
                     ui.label(
                         RichText::new("For Remote Desktop or file shares there. Only on a host.")
-                            .color(GREY),
+                            .color(palette(ui).muted),
                     );
                 });
             });
@@ -110,7 +108,7 @@ impl Setup {
         });
         ui.label(
             RichText::new("The server has no window: run this file there in its terminal.")
-                .color(GREY),
+                .color(palette(ui).muted),
         );
         if primary(ui, true, "Next").clicked() {
             self.page = Page::Confirm;
@@ -141,7 +139,7 @@ impl Setup {
                          texts are installed to /usr/local/share/reco.",
                     )
                     .small()
-                    .color(GREY),
+                    .color(palette(ui).muted),
                 );
             });
         }
@@ -193,8 +191,8 @@ impl Setup {
             }
         }
         let (color, heading) = match (done, failed) {
-            (true, _) => (Some(GREEN), "Done"),
-            (_, true) => (Some(RED), "That did not work"),
+            (true, _) => (Some(palette(ui).green), "Done"),
+            (_, true) => (Some(palette(ui).red), "That did not work"),
             _ => (None, "Working ..."),
         };
         card(ui, color, |ui| {
