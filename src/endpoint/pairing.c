@@ -118,6 +118,7 @@ static size_t handle_confirm(struct endpoint *endpoint, const struct packet_head
     }
     if (exchange_accept_confirm(&pairing->exchange, data) != RECO_OK) {
         log_warn("pairing failed, the other side had a wrong code");
+        log_event("problem", "wrong-code");
         exchange_wipe(&pairing->exchange);
         code_wipe(&pairing->code);
         pairing->failures++;
@@ -267,6 +268,7 @@ size_t pairing_tick(struct endpoint *endpoint, uint64_t now, struct endpoint_out
     }
     if (pairing->code.ticket != 0 && now >= pairing->until) {
         log_info("the pair code expired");
+        log_event("problem", "code-expired");
         exchange_wipe(&pairing->exchange);
         code_wipe(&pairing->code);
         pairing->failures++;

@@ -1,4 +1,4 @@
-use crate::networks;
+use crate::{networks, toasts::Kind};
 use std::{
     collections::VecDeque,
     ffi::OsString,
@@ -74,6 +74,53 @@ pub struct State {
     pub device: Option<String>,
     /// Bytes received and sent, where the system does not count them for us.
     pub traffic: Option<(u64, u64)>,
+    /// Round trip to the relay in milliseconds.
+    pub latency: Option<u64>,
+    /// What keeps the connection from working, until it works again.
+    pub problem: Option<&'static str>,
+    /// Messages not shown yet: kind, title and text.
+    pub news: Vec<(Kind, &'static str, &'static str)>,
+}
+
+/// Title and advice for the problems that reco reports.
+fn problem_text(key: &str) -> Option<(&'static str, &'static str)> {
+    Some(match key {
+        "relay-silent" => (
+            "Relay not reachable",
+            "Check your internet connection, and on the server that reco-relay runs and its UDP port is open.",
+        ),
+        "relay-key" => (
+            "Wrong relay",
+            "The server has another key than expected. Pair again with a new link.",
+        ),
+        "not-allowed" => (
+            "Refused by the relay",
+            "This pairing was removed on the server. Pair again with a new link.",
+        ),
+        "host-offline" => (
+            "Host not online",
+            "Open the connection on the host. reco keeps trying.",
+        ),
+        "host-silent" => (
+            "Host does not answer",
+            "Check that both computers run the same version of reco, else pair again.",
+        ),
+        "closed-by-host" => ("Closed by the host", "The host ended the connection."),
+        "code-refused" => (
+            "Code not accepted",
+            "Connect again and type the code that the host then shows.",
+        ),
+        "wrong-code" => (
+            "Pairing failed",
+            "A wrong code was used. Send the client the new link.",
+        ),
+        "code-expired" => ("Link expired", "Send the client the new link."),
+        "no-network-device" => (
+            "No network device",
+            "Install reco with its installer, or switch on test mode under Advanced.",
+        ),
+        _ => return None,
+    })
 }
 
 impl State {
@@ -81,16 +128,58 @@ impl State {
         self.connected_since.is_some()
     }
 
+    fn tell(&mut self, kind: Kind, title: &'static str, text: &'static str) {
+        self.news.push((kind, title, text));
+    }
+
+    fn report(&mut self, key: &str, kind: Kind) {
+        if let Some((title, text)) = problem_text(key) {
+            self.problem = Some(title);
+            self.tell(kind, title, text);
+        }
+    }
+
     fn apply(&mut self, name: &str, value: &str) {
         let value_of = || Some(value.to_string());
         match name {
-            "pair-code" => self.pair_code = value_of(),
-            "connection-code" => self.connection_code = value_of(),
+            "pair-code" => {
+                self.pair_code = value_of();
+                self.problem = None;
+            }
+            "connection-code" => {
+                self.connection_code = value_of();
+                self.problem = None;
+                self.tell(
+                    Kind::Info,
+                    "A client is connecting",
+                    "Type the code of this computer on the client.",
+                );
+            }
+            "latency" => self.latency = value.parse().ok(),
+            "problem" => self.report(value, Kind::Warning),
             "approve" => {
                 self.approve = value_of();
                 self.pair_code = None;
+                self.problem = None;
+                self.tell(
+                    Kind::Warning,
+                    "A client wants to pair",
+                    "Compare the number, then allow or reject.",
+                );
             }
-            "paired" | "rejected" => self.approve = None,
+            "paired" => {
+                self.approve = None;
+                self.problem = None;
+                self.tell(
+                    Kind::Success,
+                    "Paired",
+                    "Both computers now know each other.",
+                );
+            }
+            "rejected" => {
+                self.approve = None;
+                self.tell(Kind::Warning, "Pairing rejected", "");
+            }
             "fingerprint" => self.fingerprint = value_of(),
             "device" => self.device = value_of(),
             "traffic" => {
@@ -98,12 +187,23 @@ impl State {
                     .split_once(' ')
                     .and_then(|(received, sent)| Some((received.parse().ok()?, sent.parse().ok()?)))
             }
-            "code-needed" => self.code_needed = true,
+            "code-needed" => {
+                self.code_needed = true;
+                self.problem = None;
+                self.tell(Kind::Info, "Enter the code", "The host shows 6 digits.");
+            }
             "relay-state" => {
+                let before = self.relay;
                 self.relay = match value {
                     "online" => RelayState::Online,
                     "offline" => RelayState::Offline,
                     _ => RelayState::Connecting,
+                };
+                if self.relay == RelayState::Offline {
+                    self.report("relay-silent", Kind::Error);
+                } else if self.relay == RelayState::Online && before == RelayState::Offline {
+                    self.problem = None;
+                    self.tell(Kind::Success, "Relay reachable again", "");
                 }
             }
             "connected" => {
@@ -111,16 +211,42 @@ impl State {
                 self.peer = value_of();
                 self.code_needed = false;
                 self.connection_code = None;
+                self.problem = None;
+                self.tell(
+                    Kind::Success,
+                    "Connected",
+                    "The tunnel is open and encrypted.",
+                );
             }
             "disconnected" => {
+                if self.problem.is_none() {
+                    self.tell(Kind::Info, "Disconnected", "");
+                }
                 self.connected_since = None;
                 self.peer = None;
                 self.connection_code = None;
             }
-            "error" if value == "no-network-device" => self.no_network_device = true,
+            "error" if value == "no-network-device" => {
+                self.no_network_device = true;
+                self.report(value, Kind::Error);
+            }
             _ => {}
         }
     }
+}
+
+/// The newest warning or error of a program, without its time.
+fn last_complaint(log: &VecDeque<String>) -> Option<String> {
+    let this_run = log
+        .iter()
+        .rev()
+        .take_while(|line| !line.starts_with("--- "));
+    this_run.into_iter().find_map(|line| {
+        [" ERROR ", " WARN  "]
+            .iter()
+            .find_map(|level| line.split_once(level))
+            .map(|(_, message)| message.to_string())
+    })
 }
 
 pub fn parse_event(line: &str) -> Option<(&str, &str)> {
@@ -133,6 +259,8 @@ pub struct Process {
     lines: Receiver<String>,
     pub log: VecDeque<String>,
     pub status: String,
+    /// Why the program ended, if it failed.
+    pub failure: Option<String>,
     pub state: State,
 }
 
@@ -145,6 +273,7 @@ impl Default for Process {
             lines,
             log: VecDeque::new(),
             status: "stopped".into(),
+            failure: None,
             state: State::default(),
         }
     }
@@ -188,6 +317,7 @@ impl Process {
             return;
         }
         self.state = State::default();
+        self.failure = None;
         let path = bin_dir().join(program);
         let spawned = command(&path)
             .args(args)
@@ -243,12 +373,21 @@ impl Process {
             .and_then(|child| child.try_wait().transpose());
         if let Some(result) = ended {
             self.child = None;
+            // The last lines of a program may arrive after it has ended.
+            thread::sleep(Duration::from_millis(30));
+            while let Ok(line) = self.lines.try_recv() {
+                self.push(line);
+            }
             self.state.connected_since = None;
             self.state.peer = None;
             self.state.code_needed = false;
             self.state.connection_code = None;
             self.state.pair_code = None;
             self.state.approve = None;
+            if self.state.problem.is_none() && !matches!(&result, Ok(status) if status.success()) {
+                self.state.tell(Kind::Error, "Ended with an error", "");
+                self.failure = last_complaint(&self.log);
+            }
             self.status = match result {
                 Ok(status) if status.success() => "finished".into(),
                 Ok(status) => format!("failed ({status})"),
@@ -437,6 +576,17 @@ mod tests {
         assert_eq!(state.relay, RelayState::Online);
         state.apply("disconnected", "-");
         assert!(!state.connected() && state.peer.is_none());
+        state.news.clear();
+        state.apply("problem", "host-offline");
+        state.apply("latency", "23");
+        assert_eq!(state.problem, Some("Host not online"));
+        assert_eq!(state.latency, Some(23));
+        assert_eq!(state.news.len(), 1);
+        state.apply("code-needed", "-");
+        assert_eq!(state.problem, None);
+        let log = ["1 ERROR old", "--- reco started", "2 INFO  fine"];
+        let log: VecDeque<String> = log.map(String::from).into();
+        assert_eq!(last_complaint(&log), None);
         assert_eq!(parse_event("12:00:00.000 INFO  registered"), None);
     }
 }

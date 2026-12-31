@@ -98,7 +98,7 @@ administrator. The relay does not encrypt its files, only file permissions prote
 
 | Version | Date | Changes |
 | --- | --- | --- |
-| 0.2.1 | 2026-12-29 | New logo, icon in the task bar or menu bar, encrypted keys and settings |
+| 0.2.1 | 2026-12-29 | New logo, icon in the task bar or menu bar, encrypted keys and settings, status messages in the window |
 | 0.2.0 | 2026-12-28 | Host and client for Windows and macOS, installers for all three systems |
 | 0.1.0 | 2026-12-27 | First release: encrypted tunnel through a relay, Linux |
 

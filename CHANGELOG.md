@@ -8,6 +8,8 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions: [SemVer](https
 
 ### Added
 
+- The window shows how fast the relay answers and says what keeps a connection from working
+- Floating messages in the corner of the window: connected, disconnected, pairing requests and errors
 - License Apache 2.0
 - Icon in the task bar or menu bar that opens and minimizes the window; closing the window minimizes it
 - The UDP port of the relay can be changed: `reco-relay port`

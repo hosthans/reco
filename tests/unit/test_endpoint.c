@@ -40,6 +40,7 @@ static void test_ping_keeps_registration(void) {
     run(&world, 300000);
     CHECK(world.host.state == ENDPOINT_REGISTERED);
     CHECK(world.host.missed_pings == 0);
+    CHECK(world.host.relay_ms != 0 && world.host.asked_at == 0);
     CHECK(relay_find(&world.relay, world.host.identity.public_key) != NULL);
 }
 

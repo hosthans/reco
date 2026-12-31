@@ -373,17 +373,29 @@ static bool set_up(const struct tunnel_config *config, const struct state_files 
     return false;
 }
 
+// The window shows the round trip to the relay.
+static void report(const struct endpoint *endpoint, uint64_t *reported) {
+    if (endpoint->relay_ms != *reported) {
+        *reported = endpoint->relay_ms;
+        char text[24];
+        snprintf(text, sizeof text, "%llu", (unsigned long long)*reported);
+        log_event("latency", text);
+    }
+}
+
 static bool run_loop(int udp, int sig, int tun, const struct tunnel_config *config,
                      const struct state_files *files, struct endpoint *endpoint,
                      const char *relay_name) {
     bool stopping = false;
     struct line line = {0};
+    uint64_t reported = 0;
     uint64_t unpair_until = clock_now_ms() + UNPAIR_WAIT_MS;
     while (endpoint->state != ENDPOINT_CLOSED) {
         if (config->command == COMMAND_UNPAIR && clock_now_ms() >= unpair_until) {
             log_warn("the relay does not confirm, removing the pairing on this computer only");
             return false;
         }
+        report(endpoint, &reported);
         struct endpoint_output out;
         if (endpoint_tick(endpoint, clock_now_ms(), &out) == 1) {
             send_to_relay(udp, endpoint, &out);

@@ -100,6 +100,7 @@ static size_t send_register(struct endpoint *endpoint, uint64_t now, struct endp
         return 0;
     }
     endpoint->hop_handshaking = true;
+    endpoint->asked_at = now;
     log_debug("sending register init");
     if (endpoint->state == ENDPOINT_REGISTERING) {
         endpoint->register_attempts++;
@@ -130,7 +131,16 @@ size_t endpoint_send_control(struct endpoint *endpoint, const struct control_mes
     return 1;
 }
 
-static size_t send_ping(struct endpoint *endpoint, struct endpoint_output *out) {
+static void measure_relay(struct endpoint *endpoint, uint64_t now) {
+    if (endpoint->asked_at != 0) {
+        uint64_t took = now - endpoint->asked_at;
+        endpoint->relay_ms = took != 0 ? took : 1;
+        endpoint->asked_at = 0;
+    }
+}
+
+static size_t send_ping(struct endpoint *endpoint, uint64_t now, struct endpoint_output *out) {
+    endpoint->asked_at = now;
     struct control_message ping = {.kind = CONTROL_PING};
     return endpoint_send_control(endpoint, &ping, out);
 }
@@ -321,12 +331,14 @@ static size_t handle_register_reply(struct endpoint *endpoint, const struct pack
                          PACKET_REPLY_SIZE - PACKET_HEADER_SIZE, NULL, 0) != RECO_OK ||
         noise_split(&endpoint->hop_handshake, &keys) != RECO_OK) {
         log_warn("register reply does not verify, check the public key of the relay");
+        log_event("problem", "relay-key");
         return 0;
     }
     session_start(&endpoint->hop, &keys, header->key_id, 0, now);
     endpoint->hop.type = PACKET_CONTROL;
     sodium_memzero(&keys, sizeof keys);
     endpoint->hop_handshaking = false;
+    measure_relay(endpoint, now);
 
     bool first = endpoint->state == ENDPOINT_REGISTERING;
     if (first) {
@@ -347,7 +359,7 @@ static size_t handle_register_reply(struct endpoint *endpoint, const struct pack
             return send_open(endpoint, out);
         }
     }
-    return send_ping(endpoint, out);
+    return send_ping(endpoint, now, out);
 }
 
 static size_t handle_cookie(struct endpoint *endpoint, const struct packet_header *header,
@@ -384,6 +396,17 @@ static const char *closed_text(uint8_t reason) {
     }
 }
 
+static void report_closed(const struct endpoint *endpoint, uint8_t reason) {
+    if (reason == CONTROL_REASON_PAIR_NOT_ALLOWED) {
+        log_event("problem", "not-allowed");
+    } else if (reason == CONTROL_REASON_ENDPOINT_NOT_REGISTERED && endpoint->client) {
+        log_event("problem", "host-offline");
+    } else if (reason == CONTROL_REASON_CLOSED_BY_PEER && endpoint->client &&
+               endpoint->access.token_channel != 0) {
+        log_event("problem", "closed-by-host");
+    }
+}
+
 static size_t handle_closed(struct endpoint *endpoint, const struct control_message *message,
                             uint64_t now) {
     if (endpoint->channel != 0 && message->channel != 0 && message->channel != endpoint->channel) {
@@ -393,10 +416,12 @@ static size_t handle_closed(struct endpoint *endpoint, const struct control_mess
     if (message->reason != endpoint->closed_reason) {
         endpoint->closed_reason = message->reason;
         log_info("%s", closed_text(message->reason));
+        report_closed(endpoint, message->reason);
     }
     if (endpoint->client && message->reason == CONTROL_REASON_CLOSED_BY_PEER &&
         endpoint->access.token_channel == 0) {
         log_warn("the host closed the connection without accepting a code");
+        log_event("problem", "code-refused");
         endpoint->failed = true;
     }
     endpoint->channel = 0;
@@ -431,6 +456,7 @@ static size_t handle_control(struct endpoint *endpoint, const uint8_t *data, siz
     if (message.kind == CONTROL_PONG) {
         endpoint->missed_pings = 0;
         endpoint->ping_at = now + ENDPOINT_PING_MS;
+        measure_relay(endpoint, now);
         return 0;
     }
     if (message.kind == CONTROL_SLOT || message.kind == CONTROL_ALLOWED) {
@@ -799,7 +825,7 @@ size_t endpoint_tick(struct endpoint *endpoint, uint64_t now, struct endpoint_ou
         }
         endpoint->missed_pings++;
         endpoint->ping_at = endpoint_retry_time(now);
-        return send_ping(endpoint, out);
+        return send_ping(endpoint, now, out);
     }
     if (now - endpoint->hop.created_at >= ENDPOINT_REKEY_MS && now >= endpoint->hop_retry_at) {
         return send_register(endpoint, now, out);
@@ -812,6 +838,7 @@ size_t endpoint_tick(struct endpoint *endpoint, uint64_t now, struct endpoint_ou
         now >= endpoint->handshake_at) {
         if (!endpoint->current.active && endpoint->handshake_attempts >= ENDPOINT_MAX_HANDSHAKES) {
             log_warn("the host does not answer the tunnel handshake, check both public keys");
+            log_event("problem", "host-silent");
             endpoint->failed = true;
             return endpoint_close(endpoint, now, out);
         }

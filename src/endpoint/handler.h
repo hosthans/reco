@@ -119,6 +119,9 @@ struct endpoint {
     uint8_t closed_reason;
     uint64_t sent_at;
     uint64_t received_at;
+    // When the last request left, and the round trip to the relay that its answer showed.
+    uint64_t asked_at;
+    uint64_t relay_ms;
     uint8_t inbound[SESSION_MAX_PLAIN_SIZE];
     size_t inbound_len;
 };

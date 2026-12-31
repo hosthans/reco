@@ -14,6 +14,7 @@ use reco_gui::{
         stored, unlock,
     },
     system::{forwarding_is_on, traffic},
+    toasts::{Kind, Toasts},
     tray,
     widgets::{self, status_block, tab_bar},
 };
@@ -47,6 +48,7 @@ struct App {
     locked: Option<bool>,
     password: PasswordForm,
     was_running: (bool, bool),
+    toasts: Toasts,
 }
 
 fn data_dir() -> PathBuf {
@@ -121,8 +123,14 @@ fn status_panel(
                 RelayState::Connecting => (YELLOW, "Connecting ..."),
                 RelayState::Offline => (RED, "Not reachable, still trying"),
             };
-            let name = relay.unwrap_or("The address comes with the link");
-            status_block(&mut columns[0], color, "Relay", text, name);
+            let mut name = relay
+                .unwrap_or("The address comes with the link")
+                .to_string();
+            let online = running && state.relay == RelayState::Online;
+            if let Some(latency) = state.latency.filter(|_| online) {
+                name.push_str(&format!("  |  answers in {latency} ms"));
+            }
+            status_block(&mut columns[0], color, "Relay", text, &name);
 
             let ui = &mut columns[1];
             let Some(since) = state.connected_since else {
@@ -133,7 +141,8 @@ fn status_panel(
                 } else {
                     (GREY, "Not connected".to_string())
                 };
-                status_block(ui, color, "Connection", &text, "");
+                let advice = state.problem.or(process.failure.as_deref()).unwrap_or("");
+                status_block(ui, color, "Connection", &text, advice);
                 return;
             };
             let seconds = since.elapsed().as_secs();
@@ -197,6 +206,7 @@ impl App {
             locked,
             password: PasswordForm::default(),
             was_running: (false, false),
+            toasts: Toasts::default(),
         }
     }
 
@@ -257,6 +267,16 @@ impl App {
             self.was_running = running;
             self.host_stored = stored(&self.data.join("host"));
             self.client_stored = stored(&self.data.join("client"));
+        }
+    }
+
+    fn announce(&mut self) {
+        for (side, process) in [("Host", &mut self.host), ("Client", &mut self.client)] {
+            for (kind, title, text) in std::mem::take(&mut process.state.news) {
+                let failure = process.failure.as_deref().filter(|_| kind == Kind::Error);
+                self.toasts
+                    .add(kind, &format!("{side}: {title}"), failure.unwrap_or(text));
+            }
         }
     }
 
@@ -582,6 +602,7 @@ impl App {
         let wake: Wake = Arc::new(move || context.request_repaint());
         self.host.poll();
         self.client.poll();
+        self.announce();
         self.refresh();
         if self.open_after_unpair && !self.host.running() {
             self.open_after_unpair = false;
@@ -631,6 +652,7 @@ impl App {
                         });
                     });
             });
+        self.toasts.show(ui.ctx());
     }
 }
 
