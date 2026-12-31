@@ -77,6 +77,19 @@ The icon in the task bar or menu bar opens and minimizes the window. Closing the
 connection stays; **Quit** in the menu of the icon ends reco. A Linux desktop without support for such icons
 shows none, and closing ends reco.
 
+### Several hosts
+
+On the tab **Client**, **Add a host** pairs another one and gives it a name. Up to 8 are kept, each with its own
+keys, and one of them is connected at a time.
+
+### What the client reaches
+
+The host itself, and only the devices or networks that you add under **Settings**. All ports are open
+unless you limit them: **All ports** on an entry, also on the one of the host, takes a list such as `22, 3389`.
+The host checks this, a client cannot get around it. Ping stays possible. A service that lets you log in, such
+as SSH, can forward to other ports and computers by itself. In a terminal:
+`reco host --route 10.77.0.1:22 --route 192.168.1.50:3389+445`.
+
 ### Without someone at the host
 
 On the tab **Host**, under **Settings**, you can set up an authenticator app (TOTP): scan the QR code once, then the client types the
@@ -86,7 +99,7 @@ Authenticator, 1Password, Bitwarden or Apple Passwords. In a terminal: `reco aut
 `reco authenticator confirm <code>`. After 10 wrong codes in a row, codes are locked for an hour, and twice as long each
 further time. Keep the app on your phone, not on the client.
 
-**Start reco when I sign in and open this host** opens the host by itself. It starts when you sign in, not when
+**Open this host when I sign in** opens the host by itself. It starts when you sign in, not when
 the computer boots: after a restart, the host cannot be reached until someone has signed in. On Linux without a
 keyring, the password is still asked first.
 
@@ -111,7 +124,7 @@ administrator. The relay does not encrypt its files, only file permissions prote
 
 | Version | Date | Changes |
 | --- | --- | --- |
-| 0.2.1 | 2026-12-29 | New logo, icon in the task bar or menu bar, encrypted keys and settings, status messages in the window, authenticator app, start at sign in |
+| 0.2.1 | 2026-12-29 | New logo, icon in the task bar or menu bar, encrypted keys and settings, status messages in the window, authenticator app, start at sign in, port limits on the host, several hosts on the client |
 | 0.2.0 | 2026-12-28 | Host and client for Windows and macOS, installers for all three systems |
 | 0.1.0 | 2026-12-27 | First release: encrypted tunnel through a relay, Linux |
 

@@ -75,9 +75,24 @@ int main(void) {
     CHECK(c.route_count == 2 && c.routes[0].prefix == 32 && c.routes[1].prefix == 24);
     CHECK(c.routes[1].network.s_addr == inet_addr("10.5.7.0"));
     CHECK(PARSE(&c, "connect", "--route", "8.8.8.8") == CONFIG_ERROR);
+    CHECK(PARSE(&c, "host", "--route", "10.77.0.1:22", "--route", "192.168.1.0/24:22+3389") ==
+          CONFIG_OK);
+    CHECK(c.routes[0].port_count == 1 && c.routes[0].ports[0] == 22);
+    CHECK(c.routes[1].prefix == 24 && c.routes[1].port_count == 2 && c.routes[1].ports[1] == 3389);
+    CHECK(PARSE(&c, "host", "--route", "192.168.1.5:") == CONFIG_ERROR);
+    CHECK(PARSE(&c, "host", "--route", "192.168.1.5:0") == CONFIG_ERROR);
+    CHECK(PARSE(&c, "host", "--route", "192.168.1.5:65536") == CONFIG_ERROR);
+    CHECK(PARSE(&c, "host", "--route", "192.168.1.5:22+") == CONFIG_ERROR);
+    CHECK(PARSE(&c, "host", "--route", "192.168.1.5:1+2+3+4+5+6+7+8+9") == CONFIG_ERROR);
+    CHECK(PARSE(&c, "networks", "10.77.0.1/32:22,192.168.1.50/32:80+443") == CONFIG_OK);
     CHECK(PARSE(&c, "connect", "--route", "10.0.0.0/8") == CONFIG_ERROR);
     CHECK(PARSE(&c, "connect", "--route", "192.168.1.0/x") == CONFIG_ERROR);
 
+    CHECK(PARSE(&c, "label") == CONFIG_OK && c.command == COMMAND_LABEL && c.label[0] == '\0');
+    CHECK(PARSE(&c, "label", "4e4153") == CONFIG_OK && strcmp(c.label, "4e4153") == 0);
+    CHECK(PARSE(&c, "label", "none") == CONFIG_OK);
+    CHECK(PARSE(&c, "label", "4e415") == CONFIG_ERROR);
+    CHECK(PARSE(&c, "label", "NAS") == CONFIG_ERROR);
     CHECK(PARSE(&c, "networks") == CONFIG_OK);
     CHECK(c.command == COMMAND_NETWORKS && c.networks[0] == '\0');
     CHECK(PARSE(&c, "networks", "none") == CONFIG_OK && strcmp(c.networks, "none") == 0);

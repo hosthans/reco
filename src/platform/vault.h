@@ -5,7 +5,7 @@
 
 #include <stddef.h>
 
-#define VAULT_PLAIN_SIZE 512
+#define VAULT_PLAIN_SIZE 768
 
 int vault_read(const char *path, char *out, size_t cap);
 

@@ -131,3 +131,30 @@ bool filter_incoming(struct filter *filter, const uint8_t *packet, size_t len, u
     }
     return icmp_passes(&inner);
 }
+
+bool filter_to_ports(const uint8_t *packet, size_t len, const uint16_t *ports, size_t count) {
+    struct inner inner;
+    if (!parse(packet, len, &inner)) {
+        return false;
+    }
+    if (inner.protocol == PROTOCOL_ICMP) {
+        return true;
+    }
+    if (inner.protocol != PROTOCOL_TCP && inner.protocol != PROTOCOL_UDP) {
+        return false;
+    }
+    // A later fragment is useless without the first one, but it must not rewrite its ports.
+    if (inner.offset != 0) {
+        return inner.protocol != PROTOCOL_TCP || inner.offset >= TCP_HEADER_SIZE;
+    }
+    if (inner.len < (inner.protocol == PROTOCOL_TCP ? TCP_HEADER_SIZE : UDP_HEADER_SIZE)) {
+        return false;
+    }
+    uint16_t port = big_endian(inner.data + 2);
+    for (size_t i = 0; i < count; i++) {
+        if (ports[i] == port) {
+            return true;
+        }
+    }
+    return false;
+}

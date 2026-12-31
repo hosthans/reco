@@ -12,14 +12,15 @@ use std::{
 use eframe::egui::{self, RichText};
 use reco_gui::theme::{CARD_RADIUS, apply_theme, palette, strong};
 use reco_gui::widgets::{
-    NetworkForm, PasswordForm, app_icon, card, chip, copy_box, danger, hero, input, load_mark,
-    mark, network_editor, password_form, primary, qr_code, secondary, stat, title, toggle,
+    NetworkForm, PasswordForm, app_icon, card, chip, choice, copy_box, danger, hero, input,
+    load_mark, mark, network_editor, password_form, primary, qr_code, secondary, stat, title,
+    toggle,
 };
 use reco_gui::{
-    autostart, link,
+    autostart, link, networks,
     process::{
-        self, Process, RelayState, Stored, Unlock, Wake, bin_dir, load_networks, program_exists,
-        stored, unlock,
+        self, Process, RelayState, Stored, Unlock, Wake, bin_dir, load_label, load_networks,
+        program_exists, stored, unlock,
     },
     system::{forwarding_is_on, traffic},
     toasts::{Kind, Toasts},
@@ -28,6 +29,57 @@ use reco_gui::{
 };
 
 const CONTENT_WIDTH: f32 = 700.0;
+
+/// Hosts a client can keep, each with its own keys.
+const MAX_HOSTS: usize = 8;
+
+/// The first keeps the directory of the versions with one host.
+fn host_dir(data: &Path, slot: usize) -> PathBuf {
+    match slot {
+        0 => data.join("client"),
+        _ => data.join(format!("client-{}", slot + 1)),
+    }
+}
+
+/// The paired hosts and their names.
+fn saved_hosts(data: &Path) -> Vec<(usize, String)> {
+    (0..MAX_HOSTS)
+        .filter(|slot| *slot == 0 || host_dir(data, *slot).is_dir())
+        .filter(|slot| stored(&host_dir(data, *slot)).paired)
+        .map(|slot| {
+            let name = load_label(&host_dir(data, slot));
+            let name = if name.is_empty() {
+                format!("Host {}", slot + 1)
+            } else {
+                name
+            };
+            (slot, name)
+        })
+        .collect()
+}
+
+/// The first directory without a paired host.
+fn free_slot(hosts: &[(usize, String)]) -> Option<usize> {
+    (0..MAX_HOSTS).find(|slot| hosts.iter().all(|host| host.0 != *slot))
+}
+
+fn make_private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
+}
+
+/// The host used last, else the first one, else the first directory.
+fn chosen_slot(data: &Path, hosts: &[(usize, String)]) -> usize {
+    let last = std::fs::read_to_string(data.join("last-host"))
+        .ok()
+        .and_then(|text| text.trim().parse().ok());
+    last.filter(|last| hosts.iter().any(|host| host.0 == *last))
+        .or_else(|| hosts.first().map(|host| host.0))
+        .unwrap_or(0)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -53,6 +105,11 @@ struct App {
     network_form: NetworkForm,
     host_stored: Stored,
     client_stored: Stored,
+    /// Paired hosts, and the directory the client tab works on.
+    hosts: Vec<(usize, String)>,
+    slot: usize,
+    /// The name typed for a new host, or for the chosen one.
+    host_name: String,
     locked: Option<bool>,
     password: PasswordForm,
     was_running: (bool, bool),
@@ -85,7 +142,12 @@ fn lock_state(data: &Path) -> Option<bool> {
         return None;
     }
     let reco = bin_dir().join("reco");
-    let states = [data.join("host"), data.join("client")].map(|dir| unlock(&reco, Some(&dir)));
+    let states: Vec<Unlock> = std::iter::once(data.join("host"))
+        .chain((0..MAX_HOSTS).map(|slot| host_dir(data, slot)))
+        .enumerate()
+        .filter(|(index, dir)| *index < 2 || dir.is_dir())
+        .map(|(_, dir)| unlock(&reco, Some(&dir)))
+        .collect();
     if states.contains(&Unlock::Needed) {
         Some(false)
     } else {
@@ -240,14 +302,24 @@ impl App {
         let data = data_dir();
         let locked = lock_state(&data);
         let host_stored = stored(&data.join("host"));
-        let client_stored = stored(&data.join("client"));
+        let hosts = if locked.is_none() {
+            saved_hosts(&data)
+        } else {
+            Vec::new()
+        };
+        let slot = chosen_slot(&data, &hosts);
+        let client_stored = stored(&host_dir(&data, slot));
+        let host_name = hosts
+            .iter()
+            .find(|host| host.0 == slot)
+            .map_or(String::new(), |host| host.1.clone());
         let tab = if client_stored.paired {
             Tab::Client
         } else {
             Tab::Host
         };
         let host_networks = load_networks(&data.join("host"));
-        let client_networks = load_networks(&data.join("client"));
+        let client_networks = load_networks(&host_dir(&data, slot));
         Self {
             mark: load_mark(context),
             tray: tray::start(context),
@@ -266,6 +338,9 @@ impl App {
             network_form: NetworkForm::default(),
             host_stored,
             client_stored,
+            hosts,
+            slot,
+            host_name,
             locked,
             password: PasswordForm::default(),
             was_running: (false, false),
@@ -322,9 +397,9 @@ impl App {
             self.password.wrong = self.locked.is_some();
             if self.locked.is_none() {
                 self.host_stored = stored(&self.data.join("host"));
-                self.client_stored = stored(&self.data.join("client"));
                 self.host_networks = load_networks(&self.data.join("host"));
-                self.client_networks = load_networks(&self.data.join("client"));
+                self.hosts = saved_hosts(&self.data);
+                self.select(chosen_slot(&self.data, &self.hosts));
                 if self.client_stored.paired {
                     self.tab = Tab::Client;
                 }
@@ -336,10 +411,71 @@ impl App {
 
     fn refresh(&mut self) {
         let running = (self.host.running(), self.client.running());
-        if running != self.was_running {
+        // A join is only complete once the tunnel is up.
+        let joined = self.client.state.connected() && !self.client_stored.paired;
+        if running != self.was_running || joined {
             self.was_running = running;
             self.host_stored = stored(&self.data.join("host"));
-            self.client_stored = stored(&self.data.join("client"));
+            self.hosts = saved_hosts(&self.data);
+            // A forgotten host leaves the list, the next one takes its place.
+            let forgotten =
+                self.client_stored.paired && !stored(&host_dir(&self.data, self.slot)).paired;
+            let slot = match self.hosts.first() {
+                Some(first) if forgotten => first.0,
+                _ => self.slot,
+            };
+            self.select(slot);
+        }
+    }
+
+    /// Makes the host of `slot` the one the client tab works on.
+    fn select(&mut self, slot: usize) {
+        self.slot = slot;
+        let dir = host_dir(&self.data, slot);
+        self.client_stored = stored(&dir);
+        self.client_networks = load_networks(&dir);
+        self.host_name = self
+            .hosts
+            .iter()
+            .find(|host| host.0 == slot)
+            .map_or(String::new(), |host| host.1.clone());
+    }
+
+    /// The list of saved hosts, one of them is in use.
+    fn host_list(&mut self, ui: &mut egui::Ui) {
+        if self.hosts.is_empty() {
+            return;
+        }
+        let idle = !self.client.running();
+        let mut chosen = None;
+        card(ui, None, |ui| {
+            title(ui, "Your hosts", "");
+            for (slot, name) in &self.hosts {
+                if choice(ui, idle, *slot == self.slot, name).clicked() {
+                    chosen = Some(*slot);
+                }
+            }
+            let free = free_slot(&self.hosts);
+            let adding = !self.client_stored.paired;
+            if !idle {
+                ui.label(
+                    RichText::new("Disconnect to use another host.")
+                        .small()
+                        .color(palette(ui).muted),
+                );
+            } else if !adding
+                && let Some(free) = free
+                && secondary(ui, true, "+  Add a host").clicked()
+            {
+                chosen = Some(free);
+            }
+        });
+        if let Some(slot) = chosen {
+            self.select(slot);
+            self.link.clear();
+            if self.client_stored.paired {
+                let _ = std::fs::write(self.data.join("last-host"), slot.to_string());
+            }
         }
     }
 
@@ -606,7 +742,7 @@ impl App {
         });
 
         network_hint(ui, &self.host);
-        if !self.host_networks.is_empty() && !forwarding_is_on() {
+        if networks::devices(&self.host_networks).next().is_some() && !forwarding_is_on() {
             ui.colored_label(
                 palette(ui).yellow,
                 if cfg!(windows) {
@@ -621,7 +757,10 @@ impl App {
         summary(
             ui,
             &[
-                ("Shared devices", self.host_networks.len().to_string()),
+                (
+                    "Shared devices",
+                    networks::devices(&self.host_networks).count().to_string(),
+                ),
                 (
                     "Authenticator",
                     on_off(self.host_stored.authenticator).into(),
@@ -646,10 +785,11 @@ impl App {
             title(
                 ui,
                 "Devices the client may reach",
-                "Devices or networks around this computer, for example for Remote Desktop or file shares. \
-                 Nothing else is reachable.",
+                "This computer, and devices or networks around it that you add. Nothing else is \
+                 reachable. All ports are open unless you limit them.",
             );
-            if network_editor(ui, &mut self.network_form, &mut self.host_networks, idle) {
+            let form = &mut self.network_form;
+            if network_editor(ui, form, &mut self.host_networks, idle, true) {
                 save_networks(&state, &self.host_networks);
             }
         });
@@ -662,7 +802,7 @@ impl App {
     }
 
     fn client_tab(&mut self, ui: &mut egui::Ui, wake: &Wake) {
-        let state = self.data.join("client");
+        let state = host_dir(&self.data, self.slot);
         let idle = !self.client.running();
         status_panel(
             ui,
@@ -709,7 +849,8 @@ impl App {
                 } else {
                     "Open the connection on the host first."
                 };
-                title(ui, "Your host", explanation);
+                let name = self.host_name.clone();
+                title(ui, &name, explanation);
                 ui.horizontal(|ui| {
                     if idle {
                         if primary(ui, true, "Connect").clicked() {
@@ -733,6 +874,11 @@ impl App {
                 "Paste the link you got from the host.",
             );
             input(ui, &mut self.link, "reco://...");
+            input(
+                ui,
+                &mut self.host_name,
+                "Name for this host, for example Office",
+            );
             let target = link::parse(&self.link)
                 .map(|(relay, code, shared)| (relay.to_string(), code.to_string(), shared));
             if !self.link.trim().is_empty() && target.is_none() {
@@ -754,7 +900,14 @@ impl App {
                         && let Some((relay, code, shared)) = &target
                     {
                         self.client_networks.clone_from(shared);
+                        if let Err(error) = make_private_dir(&state) {
+                            eprintln!("reco-gui: cannot create {}: {error}", state.display());
+                        }
                         save_networks(&state, shared);
+                        if let Err(error) = process::save_label(&state, &self.host_name) {
+                            eprintln!("reco-gui: cannot store the name: {error}");
+                        }
+                        let _ = std::fs::write(self.data.join("last-host"), self.slot.to_string());
                         let words = self.run_words(vec!["connect", relay, code], shared);
                         self.client
                             .start("reco", &args(&words, &state), Arc::clone(wake));
@@ -767,6 +920,7 @@ impl App {
             });
         });
 
+        self.host_list(ui);
         network_hint(ui, &self.client);
         if self.client_stored.paired {
             let count = self.client_networks.len().to_string();
@@ -792,15 +946,29 @@ impl App {
             });
             return;
         }
-        let state = self.data.join("client");
+        let state = host_dir(&self.data, self.slot);
         let idle = !self.client.running();
+        card(ui, None, |ui| {
+            title(ui, "Name of this host", "");
+            input(ui, &mut self.host_name, "Office");
+            if secondary(ui, !self.host_name.trim().is_empty(), "Save name").clicked() {
+                match process::save_label(&state, &self.host_name) {
+                    Ok(()) => self.hosts = saved_hosts(&self.data),
+                    Err(error) => {
+                        self.toasts
+                            .add(Kind::Error, "Name not saved", &error.to_string());
+                    }
+                }
+            }
+        });
         card(ui, None, |ui| {
             title(
                 ui,
                 "Devices behind the host",
                 "Use their normal addresses. The host has to allow the same ones.",
             );
-            if network_editor(ui, &mut self.network_form, &mut self.client_networks, idle) {
+            let form = &mut self.network_form;
+            if network_editor(ui, form, &mut self.client_networks, idle, false) {
                 save_networks(&state, &self.client_networks);
             }
         });

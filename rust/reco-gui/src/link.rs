@@ -26,9 +26,13 @@ pub fn is_relay(text: &str) -> bool {
 
 pub fn make(relay: &str, code: &str, shared: &[String]) -> String {
     let mut link = format!("{SCHEME}{relay}/{code}");
-    if !shared.is_empty() {
+    // The ports and the entry of the host stay on the host, only it checks them.
+    let addresses: Vec<&str> = networks::devices(shared)
+        .map(|entry| networks::bare(entry))
+        .collect();
+    if !addresses.is_empty() {
         link.push_str("?net=");
-        link.push_str(&shared.join(","));
+        link.push_str(&addresses.join(","));
     }
     link
 }
@@ -121,6 +125,16 @@ mod tests {
         let link = make("192.0.2.1:51820", "R8F2-K7QM-4TXR", &shared);
         assert_eq!(parse(&link).map(|parts| parts.2), Some(shared));
         assert_eq!(parse(&format!("{link},8.8.8.8")), None);
+    }
+
+    #[test]
+    fn ports_stay_on_the_host() {
+        let shared = vec![
+            "192.168.1.50/32:22".to_string(),
+            "10.77.0.1/32:22".to_string(),
+        ];
+        let link = make("192.0.2.1:51820", "R8F2-K7QM-4TXR", &shared);
+        assert!(link.ends_with("?net=192.168.1.50/32"));
     }
 
     #[test]

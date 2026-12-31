@@ -24,4 +24,7 @@ void filter_outgoing(struct filter *filter, const uint8_t *packet, size_t len, u
 
 bool filter_incoming(struct filter *filter, const uint8_t *packet, size_t len, uint64_t now);
 
+// What the client may send where only these ports are shared: TCP and UDP to one of them, and ICMP.
+bool filter_to_ports(const uint8_t *packet, size_t len, const uint16_t *ports, size_t count);
+
 #endif

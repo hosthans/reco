@@ -140,7 +140,11 @@ as_user() { # user reco-arguments
 
 unlock_all() { # user
     home=$(getent passwd "$1" | cut -d: -f6)
-    for dir in .config/reco .config/reco-gui/host .config/reco-gui/client; do
+    for dir in .config/reco .config/reco-gui/host .config/reco-gui/client \
+        .config/reco-gui/client-2 .config/reco-gui/client-3 .config/reco-gui/client-4 \
+        .config/reco-gui/client-5 .config/reco-gui/client-6 .config/reco-gui/client-7 \
+        .config/reco-gui/client-8; do
+        [ "${dir##*/client-}" = "$dir" ] || [ -d "$home/$dir" ] || continue
         answer=$(as_user "$1" password --events --state "$home/$dir" 2>/dev/null) && continue
         echo "$answer" | sed -n 's/^@event password //p'
         return 1

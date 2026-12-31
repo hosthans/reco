@@ -4,6 +4,90 @@ use std::net::Ipv4Addr;
 
 pub const MAX: usize = 8;
 
+/// The entry that limits the ports of the host itself. Without ports there is none.
+pub const HOST: &str = "10.77.0.1/32";
+
+pub const MAX_PORTS: usize = 8;
+
+/// `address/prefix` of an entry without its ports.
+pub fn bare(entry: &str) -> &str {
+    entry.split_once(':').map_or(entry, |parts| parts.0)
+}
+
+pub fn is_host(entry: &str) -> bool {
+    bare(entry) == HOST
+}
+
+/// The shared devices and networks, without the entry of the host.
+pub fn devices(list: &[String]) -> impl Iterator<Item = &String> {
+    list.iter().filter(|entry| !is_host(entry))
+}
+
+/// The ports of an entry as a person reads them, empty for all.
+pub fn ports_text(entry: &str) -> String {
+    entry
+        .split_once(':')
+        .map_or(String::new(), |parts| parts.1.replace('+', ", "))
+}
+
+/// `22, 3389` as typed, empty for all ports.
+pub fn parse_ports(text: &str) -> Result<Vec<u16>, &'static str> {
+    let mut ports = Vec::new();
+    for word in text.split([',', ' ', '+']).filter(|word| !word.is_empty()) {
+        let port = word
+            .parse()
+            .ok()
+            .filter(|port| *port != 0)
+            .ok_or("A port is a number from 1 to 65535")?;
+        if !ports.contains(&port) {
+            ports.push(port);
+        }
+    }
+    if ports.len() > MAX_PORTS {
+        return Err("At most 8 ports for one entry");
+    }
+    Ok(ports)
+}
+
+pub fn with_ports(entry: &str, ports: &[u16]) -> String {
+    let mut text = bare(entry).to_string();
+    for (index, port) in ports.iter().enumerate() {
+        text.push(if index == 0 { ':' } else { '+' });
+        text.push_str(&port.to_string());
+    }
+    text
+}
+
+/// Sets the ports of `entry` in the list, the entry of the host comes and goes with them.
+pub fn set_ports(list: &mut Vec<String>, entry: &str, ports: &[u16]) {
+    let new = with_ports(entry, ports);
+    let keep = !(is_host(entry) && ports.is_empty());
+    match list.iter().position(|old| bare(old) == bare(entry)) {
+        Some(at) if keep => list[at] = new,
+        Some(at) => drop(list.remove(at)),
+        None if keep => list.push(new),
+        None => {}
+    }
+}
+
+/// An entry as `reco` stores it. One with unreadable ports is left out, never opened.
+fn stored(text: &str) -> Option<String> {
+    let (address, ports) = match text.trim().split_once(':') {
+        Some((address, ports)) => (address, Some(parse_ports(ports).ok()?)),
+        None => (text.trim(), None),
+    };
+    let base = if address == HOST {
+        HOST.to_string()
+    } else {
+        parse(address)?
+    };
+    match ports {
+        Some(ports) if !ports.is_empty() => Some(with_ports(&base, &ports)),
+        Some(_) => None,
+        None => (base != HOST).then_some(base),
+    }
+}
+
 /// The tunnel itself lives here, nothing behind the host can.
 const TUNNEL: (u32, u8) = (u32::from_be_bytes([10, 77, 0, 0]), 24);
 
@@ -12,7 +96,7 @@ fn mask(prefix: u8) -> u32 {
 }
 
 fn split(entry: &str) -> Option<(u32, u8)> {
-    let (address, prefix) = entry.split_once('/')?;
+    let (address, prefix) = bare(entry).split_once('/')?;
     let address: Ipv4Addr = address.parse().ok()?;
     Some((u32::from(address), prefix.parse().ok()?))
 }
@@ -103,8 +187,8 @@ pub fn describe(entry: &str) -> String {
 
 pub fn list(text: &str) -> Vec<String> {
     text.split([',', '\n'])
-        .filter_map(parse)
-        .take(MAX)
+        .filter_map(stored)
+        .take(MAX + 1)
         .collect()
 }
 
@@ -117,6 +201,29 @@ mod tests {
         assert_eq!(list("192.168.1.50/32,10.1.0.0/16").len(), 2);
         assert_eq!(list("192.168.1.50/32\n10.1.0.0/16").len(), 2);
         assert!(list("none").is_empty());
+    }
+
+    #[test]
+    fn ports_are_read_and_written() {
+        let mut shared = list("192.168.1.50/32:22+3389,10.77.0.1/32:22,192.168.2.0/24");
+        assert_eq!(shared.len(), 3);
+        assert_eq!(devices(&shared).count(), 2);
+        assert_eq!(ports_text(&shared[0]), "22, 3389");
+        assert_eq!(describe(&shared[0]), "one device");
+
+        set_ports(&mut shared, "192.168.2.0/24", &[445]);
+        assert_eq!(shared[2], "192.168.2.0/24:445");
+        set_ports(&mut shared, HOST, &[]);
+        assert_eq!(shared.len(), 2);
+        set_ports(&mut shared, HOST, &[80]);
+        assert_eq!(shared[2], "10.77.0.1/32:80");
+
+        assert_eq!(parse_ports("22, 80 22").unwrap(), [22, 80]);
+        assert!(parse_ports("").unwrap().is_empty());
+        for text in ["0", "65536", "ssh", "1,2,3,4,5,6,7,8,9"] {
+            assert!(parse_ports(text).is_err(), "{text}");
+        }
+        assert!(list("192.168.1.50/32:x,10.77.0.1/32").is_empty());
     }
 
     #[test]

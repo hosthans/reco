@@ -150,6 +150,7 @@ struct state_files {
     char peer[STATE_PATH_SIZE];
     char networks[STATE_PATH_SIZE];
     char authenticator[STATE_PATH_SIZE];
+    char label[STATE_PATH_SIZE];
 };
 
 #define ENTRY_SIZE 384
@@ -188,6 +189,9 @@ static int prepare_files(const char *dir, struct state_files *files) {
     if (result == 0) {
         result =
             state_path(dir, "authenticator", files->authenticator, sizeof files->authenticator);
+    }
+    if (result == 0) {
+        result = state_path(dir, "label", files->label, sizeof files->label);
     }
     return result;
 }
@@ -243,8 +247,36 @@ static int save_networks(const struct state_files *files, const char *list) {
     return 0;
 }
 
+static int save_label(const struct state_files *files, const char *label) {
+    struct noise_keypair identity;
+    int result = load_identity(files, &identity);
+    sodium_memzero(&identity, sizeof identity);
+    if (result == 0) {
+        result = vault_write(files->label, strcmp(label, "none") == 0 ? "" : label);
+    }
+    if (result != 0) {
+        log_error("cannot store the name: %s", strerror(-result));
+        return -1;
+    }
+    return 0;
+}
+
+static int show_label(const struct state_files *files) {
+    char label[CONFIG_LABEL_SIZE];
+    int result = vault_read(files->label, label, sizeof label);
+    if (result == -ENOENT) {
+        label[0] = '\0';
+    } else if (result != 0) {
+        log_error("%s: %s", files->label, strerror(-result));
+        return -1;
+    }
+    printf("label: %s\n", label[0] != '\0' ? label : "none");
+    log_event("label", label[0] != '\0' ? label : "none");
+    return 0;
+}
+
 static int show_networks(const struct state_files *files) {
-    char list[ENTRY_SIZE];
+    char list[CONFIG_NETWORKS_SIZE];
     int result = vault_read(files->networks, list, sizeof list);
     if (result != 0 && result != -ENOENT) {
         log_error("%s: %s", files->networks, strerror(-result));
@@ -419,6 +451,7 @@ static bool set_up(const struct tunnel_config *config, const struct state_files 
     case COMMAND_NETWORKS:
     case COMMAND_PASSWORD:
     case COMMAND_AUTHENTICATOR:
+    case COMMAND_LABEL:
         return false;
     case COMMAND_JOIN:
         if (paired) {
@@ -644,6 +677,10 @@ int tunnel_run(const struct tunnel_config *config) {
     if (config->command == COMMAND_NETWORKS) {
         result = config->networks[0] != '\0' ? save_networks(&files, config->networks)
                                              : show_networks(&files);
+        goto cleanup;
+    }
+    if (config->command == COMMAND_LABEL) {
+        result = config->label[0] != '\0' ? save_label(&files, config->label) : show_label(&files);
         goto cleanup;
     }
     if (config->command == COMMAND_AUTHENTICATOR) {

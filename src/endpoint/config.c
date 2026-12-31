@@ -45,8 +45,42 @@ static bool private_network(struct in_addr address, unsigned long prefix) {
     return prefix >= 16 && (ten || shared || sixteen || home);
 }
 
-// "address" for one device, "address/prefix" for a network. Only private ones.
-static bool parse_route(const char *text, struct route *route) {
+// "22" or "22+3389"
+static bool parse_ports(const char *text, struct route *route) {
+    route->port_count = 0;
+    while (route->port_count < ROUTE_MAX_PORTS) {
+        size_t len = strcspn(text, "+");
+        char number[8];
+        unsigned long port = 0;
+        if (len == 0 || len >= sizeof number) {
+            return false;
+        }
+        memcpy(number, text, len);
+        number[len] = '\0';
+        if (!parse_number(number, 1, UINT16_MAX, &port)) {
+            return false;
+        }
+        route->ports[route->port_count++] = (uint16_t)port;
+        if (text[len] == '\0') {
+            return true;
+        }
+        text += len + 1;
+    }
+    return false;
+}
+
+// "address" for one device, "address/prefix" for a network, only private ones. A list of ports
+// after a colon limits what the client reaches there.
+static bool parse_route(const char *value, struct route *route) {
+    char text[INET_ADDRSTRLEN + 4];
+    const char *colon = strchr(value, ':');
+    size_t len = colon != NULL ? (size_t)(colon - value) : strlen(value);
+    route->port_count = 0;
+    if (len >= sizeof text || (colon != NULL && !parse_ports(colon + 1, route))) {
+        return false;
+    }
+    memcpy(text, value, len);
+    text[len] = '\0';
     unsigned long prefix = 32;
     bool parsed = strchr(text, '/') != NULL
                       ? parse_pair(text, '/', &route->network, 16, 32, &prefix)
@@ -100,6 +134,7 @@ void config_usage(void) {
         "       reco unpair                           remove the pairing\n"
         "       reco status                           show relay and pairing\n"
         "       reco networks [list|none]             show or store the shared networks\n"
+        "       reco label [hex|none]                 show or store the name of this pairing\n"
         "       reco password                         set or check the password of the keys\n"
         "       reco authenticator [new|confirm <code>|off]\n"
         "                                             on the host: codes of an authenticator app\n"
@@ -109,6 +144,8 @@ void config_usage(void) {
         "  --address 10.77.0.1/24     our address inside the tunnel\n"
         "  --peer-address 10.77.0.2   address of the other computer inside the tunnel\n"
         "  --route 192.168.1.50       device or network behind the host, on host and client\n"
+        "  --route 192.168.1.50:22    on the host: only these ports there, such as :22+3389,\n"
+        "                             10.77.0.1:22 limits the ports of the host itself\n"
         "  --events                   print lines for other programs on standard output\n"
         "  --test                     connect without creating a network device\n"
         "  --tun reco0                name of the virtual network device\n"
@@ -147,16 +184,16 @@ static bool valid_networks(const char *list) {
 }
 
 static enum config_result parse_command(int count, char **arguments, struct tunnel_config *config) {
-    static const char *const names[] = {"join",   "host",     "connect",  "unpair",
-                                        "status", "networks", "password", "authenticator"};
+    static const char *const names[] = {"join",     "host",     "connect",       "unpair", "status",
+                                        "networks", "password", "authenticator", "label"};
     if (count == 0) {
         return fail("no command", NULL);
     }
     size_t command = 0;
-    while (command < 8 && strcmp(arguments[0], names[command]) != 0) {
+    while (command < 9 && strcmp(arguments[0], names[command]) != 0) {
         command++;
     }
-    if (command == 8) {
+    if (command == 9) {
         return fail("unknown command", arguments[0]);
     }
     config->command = (enum tunnel_command)command;
@@ -166,6 +203,17 @@ static enum config_result parse_command(int count, char **arguments, struct tunn
             return fail("invalid list of networks", arguments[1]);
         }
         snprintf(config->networks, sizeof config->networks, "%s", arguments[1]);
+        return CONFIG_OK;
+    }
+
+    if (config->command == COMMAND_LABEL && count == 2) {
+        size_t len = strlen(arguments[1]);
+        if (strcmp(arguments[1], "none") != 0 &&
+            (len == 0 || len >= CONFIG_LABEL_SIZE || len % 2 != 0 ||
+             strspn(arguments[1], "0123456789abcdef") != len)) {
+            return fail("invalid name", arguments[1]);
+        }
+        snprintf(config->label, sizeof config->label, "%s", arguments[1]);
         return CONFIG_OK;
     }
 

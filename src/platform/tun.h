@@ -6,11 +6,16 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-#define TUN_MAX_ROUTES 8
+// Eight shared networks, and the ports of the host itself.
+#define TUN_MAX_ROUTES 9
+#define ROUTE_MAX_PORTS 8
 
 struct route {
     struct in_addr network;
     uint8_t prefix;
+    // Ports the client may reach there, none stands for all of them.
+    uint16_t ports[ROUTE_MAX_PORTS];
+    uint8_t port_count;
 };
 
 // Sends the traffic for a network into the device. Call it before the privileges are dropped.

@@ -160,6 +160,59 @@ pub fn chip(ui: &mut Ui, name: &str, value: &str) {
         });
 }
 
+/// One saved host in the list: its name, and whether it is the one in use.
+pub fn choice(ui: &mut Ui, enabled: bool, selected: bool, name: &str) -> Response {
+    let colors = palette(ui);
+    let (area, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), 40.0),
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, enabled, selected, name)
+    });
+    let painter = ui.painter();
+    let radius = CornerRadius::same(CONTROL_RADIUS);
+    let fill = if selected || response.hovered() && enabled {
+        colors.sunken
+    } else {
+        colors.surface
+    };
+    let line = if selected || response.has_focus() {
+        colors.accent
+    } else {
+        colors.border
+    };
+    painter.rect(
+        area,
+        radius,
+        fill,
+        Stroke::new(1.0_f32, line),
+        StrokeKind::Inside,
+    );
+    let dot = egui::pos2(area.left() + 18.0, area.center().y);
+    painter.circle_stroke(dot, 7.0, Stroke::new(1.5_f32, line));
+    if selected {
+        painter.circle_filled(dot, 4.0, colors.accent);
+    }
+    let text = if enabled || selected {
+        colors.text
+    } else {
+        colors.muted
+    };
+    painter.text(
+        egui::pos2(area.left() + 34.0, area.center().y),
+        egui::Align2::LEFT_CENTER,
+        name,
+        semibold(14.0),
+        text,
+    );
+    response
+}
+
 /// The state of the connection in large letters, with a ring of its colour.
 pub fn hero(ui: &mut Ui, color: Color32, state: &str, details: &str) {
     ui.horizontal(|ui| {
@@ -349,6 +402,8 @@ pub struct NetworkForm {
     address: String,
     whole: bool,
     size: u8,
+    /// The entry whose ports are being typed, and what is typed.
+    ports: Option<(String, String)>,
 }
 
 impl Default for NetworkForm {
@@ -357,46 +412,153 @@ impl Default for NetworkForm {
             address: String::new(),
             whole: false,
             size: 24,
+            ports: None,
         }
     }
 }
 
-fn network_rows(ui: &mut Ui, shared: &mut Vec<String>, editable: bool) -> bool {
-    let before = shared.len();
-    shared.retain(|network| {
-        let mut keep = true;
-        Frame::new()
-            .fill(palette(ui).sunken)
-            .corner_radius(CornerRadius::same(CONTROL_RADIUS))
-            .inner_margin(Margin::symmetric(12, 4))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    let device = network.ends_with("/32");
-                    let kind = if device { "Device" } else { "Network" };
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(66.0, 30.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.set_min_width(66.0);
-                            ui.label(RichText::new(kind).color(palette(ui).accent).strong());
-                        },
-                    );
-                    ui.monospace(network.trim_end_matches("/32"));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        keep = !(editable && ui.small_button("Remove").clicked());
-                        if !device {
-                            let text = RichText::new(networks::describe(network));
-                            ui.add(
-                                egui::Label::new(text.small().color(palette(ui).muted)).truncate(),
-                            );
+const SERVICES: [(&str, u16); 3] = [("SSH", 22), ("Remote Desktop", 3389), ("File shares", 445)];
+
+/// One shared device or network, with a button for its ports if the host shows it.
+fn network_row(
+    ui: &mut Ui,
+    form: &mut NetworkForm,
+    entry: &str,
+    editable: bool,
+    ports: bool,
+) -> (bool, Option<Vec<u16>>) {
+    let mut removed = false;
+    let mut chosen = None;
+    let bare = networks::bare(entry);
+    let host = networks::is_host(entry);
+    let device = bare.ends_with("/32");
+    Frame::new()
+        .fill(palette(ui).sunken)
+        .corner_radius(CornerRadius::same(CONTROL_RADIUS))
+        .inner_margin(Margin::symmetric(12, 4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let kind = match (host, device) {
+                    (true, _) => "Host",
+                    (_, true) => "Device",
+                    _ => "Network",
+                };
+                ui.allocate_ui_with_layout(
+                    egui::vec2(66.0, 30.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_min_width(66.0);
+                        ui.label(RichText::new(kind).color(palette(ui).accent).strong());
+                    },
+                );
+                if host {
+                    ui.label("This computer");
+                } else {
+                    ui.monospace(bare.trim_end_matches("/32"));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    removed = !host && editable && ui.small_button("Remove").clicked();
+                    if ports {
+                        let text = networks::ports_text(entry);
+                        let label = if text.is_empty() {
+                            "All ports".to_string()
+                        } else {
+                            format!("Ports {text}")
+                        };
+                        let open = form.ports.as_ref().is_some_and(|open| open.0 == bare);
+                        let button = Button::new(label).small().selected(open);
+                        if ui.add_enabled(editable, button).clicked() {
+                            form.ports = (!open).then(|| (bare.to_string(), text));
                         }
-                    });
+                    }
+                    if !device {
+                        let text = RichText::new(networks::describe(entry));
+                        let muted = palette(ui).muted;
+                        ui.add(egui::Label::new(text.small().color(muted)).truncate());
+                    }
                 });
             });
-        keep
+            if editable
+                && let Some((open, typed)) = &mut form.ports
+                && open == bare
+            {
+                chosen = port_editor(ui, typed);
+                if chosen.is_some() {
+                    form.ports = None;
+                }
+            }
+        });
+    (removed, chosen)
+}
+
+/// The ports the person has chosen, none stands for all of them.
+fn port_editor(ui: &mut Ui, typed: &mut String) -> Option<Vec<u16>> {
+    let mut chosen = None;
+    ui.horizontal_wrapped(|ui| {
+        for (name, port) in SERVICES {
+            if ui.small_button(format!("+ {name} {port}")).clicked() {
+                let mut ports = networks::parse_ports(typed).unwrap_or_default();
+                if !ports.contains(&port) {
+                    ports.push(port);
+                }
+                let words: Vec<String> = ports.iter().map(u16::to_string).collect();
+                *typed = words.join(", ");
+            }
+        }
     });
-    shared.len() != before
+    let parsed = networks::parse_ports(typed);
+    ui.horizontal(|ui| {
+        let field = ui.add(
+            egui::TextEdit::singleline(typed)
+                .hint_text("22, 3389")
+                .font(egui::TextStyle::Monospace)
+                .margin(Margin::symmetric(10, 8))
+                .desired_width(200.0),
+        );
+        let enter = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        let ready = parsed.as_ref().is_ok_and(|ports| !ports.is_empty());
+        if (primary(ui, ready, "Only these").clicked() || enter && ready)
+            && let Ok(ports) = &parsed
+        {
+            chosen = Some(ports.clone());
+        }
+        if secondary(ui, true, "All ports").clicked() {
+            chosen = Some(Vec::new());
+        }
+    });
+    if let Err(problem) = parsed {
+        ui.colored_label(palette(ui).red, problem);
+    }
+    ui.add_space(4.0);
+    chosen
+}
+
+fn network_rows(
+    ui: &mut Ui,
+    form: &mut NetworkForm,
+    shared: &mut Vec<String>,
+    editable: bool,
+    ports: bool,
+) -> bool {
+    let mut entries: Vec<String> = networks::devices(shared).cloned().collect();
+    if ports {
+        // The host itself is always reachable, so it is always listed.
+        let host = shared.iter().find(|entry| networks::is_host(entry));
+        entries.insert(0, host.map_or(networks::HOST.to_string(), String::clone));
+    }
+    let mut changed = false;
+    for entry in entries {
+        let (removed, chosen) = network_row(ui, form, &entry, editable, ports);
+        if removed {
+            shared.retain(|old| old != &entry);
+            changed = true;
+        } else if let Some(chosen) = chosen {
+            networks::set_ports(shared, &entry, &chosen);
+            changed = true;
+        }
+    }
+    changed
 }
 
 pub fn network_editor(
@@ -404,9 +566,10 @@ pub fn network_editor(
     form: &mut NetworkForm,
     shared: &mut Vec<String>,
     editable: bool,
+    ports: bool,
 ) -> bool {
-    let mut changed = network_rows(ui, shared, editable);
-    if shared.is_empty() {
+    let mut changed = network_rows(ui, form, shared, editable, ports);
+    if !ports && networks::devices(shared).next().is_none() {
         ui.label(RichText::new("Nothing yet.").color(palette(ui).muted));
     }
     if !editable {
@@ -424,7 +587,8 @@ pub fn network_editor(
     } else {
         "192.168.1.50"
     };
-    let count = format!("{} of {}", shared.len(), networks::MAX);
+    let used = networks::devices(shared).count();
+    let count = format!("{used} of {}", networks::MAX);
     let (field, clicked) = ui
         .horizontal(|ui| {
             let field = ui.add(
@@ -508,7 +672,7 @@ fn accept(form: &NetworkForm, shared: &[String]) -> Result<(String, usize), Stri
         let old = old.trim_end_matches("/32");
         return Err(format!("Already included in {old}."));
     }
-    if shared.len() - replaced >= networks::MAX {
+    if networks::devices(shared).count() - replaced >= networks::MAX {
         return Err("The list is full, remove an entry first.".to_string());
     }
     Ok((entry, replaced))

@@ -561,6 +561,62 @@ pub fn save_networks(state_dir: &std::path::Path, shared: &[String]) -> std::io:
     networks_command(state_dir, Some(&list)).map(drop)
 }
 
+/// The name of a paired host, stored encrypted by `reco` as hex.
+pub fn save_label(state_dir: &std::path::Path, name: &str) -> std::io::Result<()> {
+    let hex = label_hex(name);
+    let word = if hex.is_empty() { "none" } else { &hex };
+    let output = command(&bin_dir().join("reco"))
+        .args(["label", word, "--events", "--state"])
+        .arg(state_dir)
+        .output()?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(std::io::Error::other(
+        String::from_utf8_lossy(&output.stderr).trim().to_string(),
+    ))
+}
+
+pub fn load_label(state_dir: &std::path::Path) -> String {
+    let output = command(&bin_dir().join("reco"))
+        .args(["label", "--events", "--state"])
+        .arg(state_dir)
+        .output();
+    let Ok(output) = output else {
+        return String::new();
+    };
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(parse_event)
+        .find(|(name, _)| *name == "label")
+        .map(|(_, value)| label_text(value))
+        .unwrap_or_default()
+}
+
+/// At most 64 bytes, cut between two characters.
+fn label_hex(name: &str) -> String {
+    let mut name = name.trim().to_string();
+    while name.len() > 64 {
+        name.pop();
+    }
+    name.bytes().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn label_text(hex: &str) -> String {
+    let bytes = hex
+        .as_bytes()
+        .chunks(2)
+        .map(|pair| {
+            std::str::from_utf8(pair)
+                .ok()
+                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+        })
+        .collect::<Option<Vec<u8>>>();
+    bytes
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .unwrap_or_default()
+}
+
 pub fn load_networks(state_dir: &std::path::Path) -> Vec<String> {
     let file = state_dir.join("networks");
     if let Ok(content) = std::fs::read_to_string(&file)
@@ -586,6 +642,15 @@ pub fn load_networks(state_dir: &std::path::Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_survive_the_command_line() {
+        for name in ["", "NAS", "Büro \"oben\""] {
+            assert_eq!(label_text(&label_hex(name)), name);
+        }
+        assert!(label_hex(&"ü".repeat(40)).len() <= 128);
+        assert_eq!(label_text("none"), "");
+    }
 
     #[test]
     fn events_change_the_state() {

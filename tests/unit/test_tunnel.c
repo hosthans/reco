@@ -112,6 +112,57 @@ static void test_only_shared_devices_are_reachable(void) {
     CHECK(!crosses(&world, &world.client, &world.host, "192.168.1.50", "10.77.0.1"));
 }
 
+static bool arrives(struct world *world, const char *destination, uint8_t protocol, uint16_t port,
+                    uint16_t offset) {
+    uint8_t packet[40];
+    struct endpoint_output out, answer;
+    make_packet(packet, sizeof packet, "10.77.0.2", destination);
+    packet[9] = protocol;
+    packet[6] = (uint8_t)((offset / 8) >> 8);
+    packet[7] = (uint8_t)(offset / 8);
+    packet[22] = (uint8_t)(port >> 8);
+    packet[23] = (uint8_t)port;
+    if (endpoint_send_packet(&world->client, packet, sizeof packet, world->now, &out) != 1) {
+        return false;
+    }
+    world->host.inbound_len = 0;
+    CHECK(endpoint_handle(&world->host, out.data, out.len, &world->relay_address, world->now,
+                          &answer) == 0);
+    return world->host.inbound_len == sizeof packet;
+}
+
+static void limit(struct endpoint *endpoint, uint16_t port) {
+    struct route *route = &endpoint->routes[endpoint->route_count - 1];
+    route->ports[route->port_count++] = port;
+}
+
+static void test_only_shared_ports_are_reachable(void) {
+    struct world world = tunnel_world();
+    share(&world.host, "192.168.1.0", 24);
+    share(&world.host, "192.168.1.50", 32);
+    limit(&world.host, 22);
+    limit(&world.host, 3389);
+    share(&world.client, "192.168.0.0", 16);
+
+    CHECK(arrives(&world, "192.168.1.50", TCP, 22, 0));
+    CHECK(arrives(&world, "192.168.1.50", UDP, 3389, 0));
+    CHECK(arrives(&world, "192.168.1.50", ICMP, 0, 0));
+    CHECK(!arrives(&world, "192.168.1.50", TCP, 80, 0));
+    CHECK(!arrives(&world, "192.168.1.50", UDP, 53, 0));
+    CHECK(!arrives(&world, "192.168.1.50", GRE, 22, 0));
+    // a later fragment may not reach back into the header with the ports
+    CHECK(!arrives(&world, "192.168.1.50", TCP, 22, 8));
+    // the rest of the network has all its ports, and so has the host
+    CHECK(arrives(&world, "192.168.1.51", TCP, 80, 0));
+    CHECK(arrives(&world, "10.77.0.1", TCP, 80, 0));
+
+    share(&world.host, "10.77.0.1", 32);
+    limit(&world.host, 22);
+    CHECK(arrives(&world, "10.77.0.1", TCP, 22, 0));
+    CHECK(!arrives(&world, "10.77.0.1", TCP, 80, 0));
+    CHECK(arrives(&world, "192.168.1.51", TCP, 80, 0));
+}
+
 static void test_a_host_cannot_send_from_elsewhere(void) {
     struct world world = tunnel_world();
     share(&world.host, "192.168.0.0", 16);
@@ -254,6 +305,7 @@ int main(void) {
     test_foreign_addresses_are_dropped();
     test_an_idle_tunnel_stays_connected();
     test_only_shared_devices_are_reachable();
+    test_only_shared_ports_are_reachable();
     test_a_host_cannot_send_from_elsewhere();
     test_the_host_cannot_open_a_connection();
     test_udp_only_answers();

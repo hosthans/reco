@@ -502,21 +502,24 @@ static size_t handle_control(struct endpoint *endpoint, const uint8_t *data, siz
     return endpoint->client ? start_handshake(endpoint, now, out) : 0;
 }
 
-static bool in_route(const struct endpoint *endpoint, const uint8_t *address) {
+// The most precise shared network that holds the address.
+static const struct route *route_to(const struct endpoint *endpoint, const uint8_t *address) {
     uint32_t wanted;
     memcpy(&wanted, address, sizeof wanted);
+    const struct route *found = NULL;
     for (size_t i = 0; i < endpoint->route_count; i++) {
         const struct route *route = &endpoint->routes[i];
         uint32_t mask = htonl(UINT32_MAX << (32 - route->prefix));
-        if ((wanted & mask) == (route->network.s_addr & mask)) {
-            return true;
+        if ((wanted & mask) == (route->network.s_addr & mask) &&
+            (found == NULL || route->prefix > found->prefix)) {
+            found = route;
         }
     }
-    return false;
+    return found;
 }
 
 // The client has one address. The host has its own and, for the client, those of the shared
-// networks. Everything else is dropped on both sides.
+// networks. Everything else is dropped on both sides. The host also checks the shared ports.
 static bool passes(const struct endpoint *endpoint, const uint8_t *packet, size_t len,
                    bool outgoing) {
     if (len < 20 || len > SESSION_MAX_PLAIN_SIZE || packet[0] >> 4 != 4) {
@@ -529,8 +532,17 @@ static bool passes(const struct endpoint *endpoint, const uint8_t *packet, size_
         endpoint->client ? &endpoint->own_address : &endpoint->peer_address;
     const struct in_addr *host_address =
         endpoint->client ? &endpoint->peer_address : &endpoint->own_address;
-    return memcmp(client, &client_address->s_addr, 4) == 0 &&
-           (memcmp(host, &host_address->s_addr, 4) == 0 || in_route(endpoint, host));
+    bool own = memcmp(host, &host_address->s_addr, 4) == 0;
+    const struct route *route = route_to(endpoint, host);
+    if (memcmp(client, &client_address->s_addr, 4) != 0 || (!own && route == NULL)) {
+        return false;
+    }
+    // Only an entry for exactly the address of the host limits the host itself.
+    if (own && route != NULL && route->prefix != 32) {
+        route = NULL;
+    }
+    return endpoint->client || !from_client || route == NULL || route->port_count == 0 ||
+           filter_to_ports(packet, len, route->ports, route->port_count);
 }
 
 static void deliver(struct endpoint *endpoint, const uint8_t *plain, size_t len, uint64_t now) {

@@ -12,7 +12,9 @@
 #define TUNNEL_DEFAULT_MTU 1280
 
 #define CONFIG_RELAY_SIZE 261
-#define CONFIG_NETWORKS_SIZE 256
+#define CONFIG_NETWORKS_SIZE 768
+// A name of up to 64 bytes, written in hex so that it passes every command line.
+#define CONFIG_LABEL_SIZE 129
 
 enum tunnel_command {
     COMMAND_JOIN,
@@ -22,7 +24,8 @@ enum tunnel_command {
     COMMAND_STATUS,
     COMMAND_NETWORKS,
     COMMAND_PASSWORD,
-    COMMAND_AUTHENTICATOR
+    COMMAND_AUTHENTICATOR,
+    COMMAND_LABEL
 };
 
 enum authenticator_action {
@@ -51,6 +54,7 @@ struct tunnel_config {
     struct code code;
     const char *state_dir;
     char networks[CONFIG_NETWORKS_SIZE];
+    char label[CONFIG_LABEL_SIZE];
     enum authenticator_action authenticator;
     char digits[8];
 };
