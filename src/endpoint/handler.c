@@ -58,6 +58,7 @@ void endpoint_wipe(struct endpoint *endpoint) {
     noise_wipe(&endpoint->hop_handshake);
     sodium_memzero(&endpoint->identity, sizeof endpoint->identity);
     access_forget(&endpoint->access);
+    sodium_memzero(endpoint->access.app_secret, sizeof endpoint->access.app_secret);
     exchange_wipe(&endpoint->pairing.exchange);
     code_wipe(&endpoint->pairing.code);
 }

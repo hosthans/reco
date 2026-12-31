@@ -101,12 +101,26 @@ Section "Uninstall"
     RMDir "$INSTDIR"
     DeleteRegKey HKLM "${UNINSTALL}"
     DeleteRegKey HKLM "Software\reco"
+    ; the autostart entry of every user who is signed in
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "reco"
+    StrCpy $0 0
+    ${Do}
+        EnumRegKey $1 HKU "" $0
+        ${If} $1 == ""
+            ${ExitDo}
+        ${EndIf}
+        DeleteRegValue HKU "$1\Software\Microsoft\Windows\CurrentVersion\Run" "reco"
+        IntOp $0 $0 + 1
+    ${Loop}
     RMDir /r "$APPDATA\reco"
     FindFirst $0 $1 "$PROFILE\..\*"
     ${DoWhile} $1 != ""
         StrCpy $2 "$PROFILE\..\$1\.config\reco-gui"
         Delete "$2\host\networks"
         Delete "$2\client\networks"
+        Delete "$2\lock"
+        Delete "$2\show"
+        Delete "$2\open-host"
         RMDir "$2\host"
         RMDir "$2\client"
         RMDir "$2"

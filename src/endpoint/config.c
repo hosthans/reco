@@ -101,6 +101,8 @@ void config_usage(void) {
         "       reco status                           show relay and pairing\n"
         "       reco networks [list|none]             show or store the shared networks\n"
         "       reco password                         set or check the password of the keys\n"
+        "       reco authenticator [new|confirm <code>|off]\n"
+        "                                             on the host: codes of an authenticator app\n"
         "\n"
         "  --state <directory>        where keys are stored, default ~/.config/reco\n"
         "  --listen 0                 UDP port, 0 = let the system choose\n"
@@ -145,16 +147,16 @@ static bool valid_networks(const char *list) {
 }
 
 static enum config_result parse_command(int count, char **arguments, struct tunnel_config *config) {
-    static const char *const names[] = {"join",   "host",     "connect", "unpair",
-                                        "status", "networks", "password"};
+    static const char *const names[] = {"join",   "host",     "connect",  "unpair",
+                                        "status", "networks", "password", "authenticator"};
     if (count == 0) {
         return fail("no command", NULL);
     }
     size_t command = 0;
-    while (command < 7 && strcmp(arguments[0], names[command]) != 0) {
+    while (command < 8 && strcmp(arguments[0], names[command]) != 0) {
         command++;
     }
-    if (command == 7) {
+    if (command == 8) {
         return fail("unknown command", arguments[0]);
     }
     config->command = (enum tunnel_command)command;
@@ -165,6 +167,25 @@ static enum config_result parse_command(int count, char **arguments, struct tunn
         }
         snprintf(config->networks, sizeof config->networks, "%s", arguments[1]);
         return CONFIG_OK;
+    }
+
+    if (config->command == COMMAND_AUTHENTICATOR && count > 1) {
+        bool confirm = strcmp(arguments[1], "confirm") == 0;
+        if (confirm && count == 3 && strlen(arguments[2]) == 6 &&
+            strspn(arguments[2], "0123456789") == 6) {
+            config->authenticator = AUTHENTICATOR_CONFIRM;
+            snprintf(config->digits, sizeof config->digits, "%s", arguments[2]);
+            return CONFIG_OK;
+        }
+        if (count == 2 && strcmp(arguments[1], "new") == 0) {
+            config->authenticator = AUTHENTICATOR_NEW;
+            return CONFIG_OK;
+        }
+        if (count == 2 && strcmp(arguments[1], "off") == 0) {
+            config->authenticator = AUTHENTICATOR_OFF;
+            return CONFIG_OK;
+        }
+        return fail("use authenticator new, confirm <6 digits> or off", NULL);
     }
 
     bool with_code =

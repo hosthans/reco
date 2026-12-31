@@ -1,6 +1,8 @@
 #ifndef RECO_ENDPOINT_ACCESS_H
 #define RECO_ENDPOINT_ACCESS_H
 
+#include "core/crypto/totp.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -11,6 +13,8 @@
 #define ACCESS_CODE_LIFETIME_MS 300000
 #define ACCESS_ATTEMPTS 3
 #define ACCESS_MAX_FAILURES 10
+#define ACCESS_LOCK_MS 3600000
+#define ACCESS_MAX_LOCK_DOUBLINGS 8
 
 enum access_kind {
     ACCESS_CODE = 1,
@@ -34,6 +38,13 @@ struct access {
     unsigned failures;
     uint32_t refused_channel;
     uint64_t paired_until;
+    // With an authenticator app its codes pass too. wall_ms is the time of day.
+    bool app;
+    uint8_t app_secret[TOTP_SECRET_SIZE];
+    uint64_t app_step;
+    uint64_t wall_ms;
+    uint64_t locked_until;
+    unsigned locks;
 };
 
 struct access_message {

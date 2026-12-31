@@ -14,6 +14,7 @@ forget() { # home directory
     fi
     while $as_user security delete-generic-password -s reco >/dev/null 2>&1; do :; done
     $as_user rm -rf "$1/.config/reco" "$1/.config/reco-gui" \
+        "$1/Library/LaunchAgents/org.reco.app.autostart.plist" \
         "$1/Library/Preferences/org.reco.app.plist" \
         "$1/Library/Saved Application State/org.reco.app.savedState" || true
 }

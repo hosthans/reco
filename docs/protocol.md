@@ -39,7 +39,8 @@ secret. CPace turns it into a shared key, so an attacker gets one guess per code
 
 1. `reco-relay invite` creates a code for a new host (10 minutes).
 2. The host creates a code for a new client (5 minutes). A person on the host has to allow the client.
-3. Every later connection needs a 6 digit code shown by the host, sent inside the tunnel.
+3. Every later connection needs a 6 digit code, sent inside the tunnel: the one shown by the host, or, if set up
+   on the host, that of an authenticator app (RFC 6238, SHA-1, 30 seconds, each step only once).
 
 ## Connection
 

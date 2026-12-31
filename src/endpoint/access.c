@@ -123,9 +123,13 @@ static enum access_result need_code(struct access *access, uint32_t channel, uin
         log_info("accepted without a code, directly after pairing");
         return grant(access, out);
     }
+    if (access->app && access->failures >= ACCESS_MAX_FAILURES && now >= access->locked_until) {
+        access->failures = 0;
+    }
     if (access->code_channel != channel) {
         if (access->failures >= ACCESS_MAX_FAILURES) {
-            log_warn("too many wrong codes, restart to accept codes again");
+            log_warn(access->app ? "too many wrong codes, codes are locked for a while"
+                                 : "too many wrong codes, restart to accept codes again");
             return refuse(access, channel);
         }
         create_code(access, channel, now);
@@ -139,11 +143,15 @@ static enum access_result check_code(struct access *access, uint32_t channel, ui
     if (access->code_channel != channel || access_expired(access, channel, now)) {
         return need_code(access, channel, now, out);
     }
-    if (sodium_memcmp(digits, access->code, ACCESS_CODE_DIGITS) == 0) {
+    bool shown = sodium_memcmp(digits, access->code, ACCESS_CODE_DIGITS) == 0;
+    bool from_app = access->app && totp_check(access->app_secret, access->wall_ms / 1000, digits,
+                                              &access->app_step);
+    if (shown || from_app) {
         drop_code(access);
         randombytes_buf(access->token, sizeof access->token);
         access->token_channel = channel;
         access->failures = 0;
+        access->locks = 0;
         access->verified = true;
         log_info("code accepted");
         return grant(access, out);
@@ -151,6 +159,10 @@ static enum access_result check_code(struct access *access, uint32_t channel, ui
     access->failures++;
     access->attempts--;
     log_warn("wrong code entered");
+    if (access->app && access->failures >= ACCESS_MAX_FAILURES) {
+        access->locked_until = now + ((uint64_t)ACCESS_LOCK_MS << access->locks);
+        access->locks += access->locks < ACCESS_MAX_LOCK_DOUBLINGS ? 1u : 0u;
+    }
     if (access->attempts == 0 || access->failures >= ACCESS_MAX_FAILURES) {
         return refuse(access, channel);
     }

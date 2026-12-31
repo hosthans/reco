@@ -77,10 +77,21 @@ The icon in the task bar or menu bar opens and minimizes the window. Closing the
 connection stays; **Quit** in the menu of the icon ends reco. A Linux desktop without support for such icons
 shows none, and closing ends reco.
 
+### Without someone at the host
+
+On the tab **Host** you can set up an authenticator app (TOTP): scan the QR code once, then the client types the
+code of the app or the one that the host shows. In a terminal: `reco authenticator new`, then
+`reco authenticator confirm <code>`. After 10 wrong codes in a row, codes are locked for an hour, and twice as long each
+further time. Keep the app on your phone, not on the client.
+
+**Start reco when I sign in and open this host** opens the host by itself. It starts when you sign in, not when
+the computer boots: after a restart, the host cannot be reached until someone has signed in. On Linux without a
+keyring, the password is still asked first.
+
 ## Stored data
 
-Host and client encrypt everything they store (XChaCha20-Poly1305): identity key, relay, paired computer and
-shared networks. Files of older versions are encrypted at the first start and cannot be read by older versions
+Host and client encrypt everything they store (XChaCha20-Poly1305): identity key, relay, paired computer,
+shared networks and the secret of an authenticator app. Files of older versions are encrypted at the first start and cannot be read by older versions
 afterwards.
 
 | System | Where the encryption key lies |
@@ -98,7 +109,7 @@ administrator. The relay does not encrypt its files, only file permissions prote
 
 | Version | Date | Changes |
 | --- | --- | --- |
-| 0.2.1 | 2026-12-29 | New logo, icon in the task bar or menu bar, encrypted keys and settings, status messages in the window |
+| 0.2.1 | 2026-12-29 | New logo, icon in the task bar or menu bar, encrypted keys and settings, status messages in the window, authenticator app, start at sign in |
 | 0.2.0 | 2026-12-28 | Host and client for Windows and macOS, installers for all three systems |
 | 0.1.0 | 2026-12-27 | First release: encrypted tunnel through a relay, Linux |
 

@@ -91,6 +91,7 @@ fn relay_host_and_client_connect() {
     let joined = Stored {
         relay: Some(address.into()),
         paired: false,
+        authenticator: false,
     };
     assert_eq!(stored(&host_dir), joined);
 

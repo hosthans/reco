@@ -108,7 +108,7 @@ fn problem_text(key: &str) -> Option<(&'static str, &'static str)> {
         "closed-by-host" => ("Closed by the host", "The host ended the connection."),
         "code-refused" => (
             "Code not accepted",
-            "Connect again and type the code that the host then shows.",
+            "Connect again and type the code of the host or of your authenticator app.",
         ),
         "wrong-code" => (
             "Pairing failed",
@@ -152,7 +152,7 @@ impl State {
                 self.tell(
                     Kind::Info,
                     "A client is connecting",
-                    "Type the code of this computer on the client.",
+                    "Type the code shown here, or that of your app, on the client.",
                 );
             }
             "latency" => self.latency = value.parse().ok(),
@@ -190,7 +190,11 @@ impl State {
             "code-needed" => {
                 self.code_needed = true;
                 self.problem = None;
-                self.tell(Kind::Info, "Enter the code", "The host shows 6 digits.");
+                self.tell(
+                    Kind::Info,
+                    "Enter the code",
+                    "Shown by the host, or in your authenticator app.",
+                );
             }
             "relay-state" => {
                 let before = self.relay;
@@ -445,6 +449,8 @@ impl Drop for Process {
 pub struct Stored {
     pub relay: Option<String>,
     pub paired: bool,
+    /// The host also takes codes of an authenticator app.
+    pub authenticator: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -500,10 +506,34 @@ pub fn stored(state_dir: &std::path::Path) -> Stored {
         match parse_event(line) {
             Some(("relay", value)) if value != "-" => stored.relay = Some(value.to_string()),
             Some(("peer", value)) => stored.paired = value != "none",
+            Some(("authenticator", value)) => stored.authenticator = value == "on",
             _ => {}
         }
     }
     stored
+}
+
+/// Runs `reco authenticator`. A new secret comes back as the address for the app.
+pub fn authenticator(
+    state_dir: &std::path::Path,
+    words: &[&str],
+) -> std::io::Result<Option<String>> {
+    let output = command(&bin_dir().join("reco"))
+        .arg("authenticator")
+        .args(words)
+        .args(["--events", "--state"])
+        .arg(state_dir)
+        .output()?;
+    if !output.status.success() {
+        return Err(std::io::Error::other(
+            String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(parse_event)
+        .find(|(name, _)| *name == "authenticator-uri")
+        .map(|(_, uri)| uri.to_string()))
 }
 
 fn networks_command(state_dir: &std::path::Path, list: Option<&str>) -> std::io::Result<String> {

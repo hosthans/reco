@@ -297,7 +297,8 @@ remove_data() {
         runuser -u "$name" -- env HOME="$home" \
             DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
             secret-tool clear service reco </dev/null >/dev/null 2>&1 || true
-        runuser -u "$name" -- rm -rf "$home/.config/reco" "$home/.config/reco-gui" </dev/null ||
+        runuser -u "$name" -- rm -rf "$home/.config/reco" "$home/.config/reco-gui" \
+            "$home/.config/autostart/reco.desktop" </dev/null ||
             echo "Could not delete the settings of $name."
     done
     rm -rf /var/lib/reco-relay

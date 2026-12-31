@@ -135,6 +135,63 @@ static void test_token_is_needed_for_new_keys(void) {
     CHECK(world.host.access.code_channel == world.host.channel);
 }
 
+static const uint8_t app_secret[] = "12345678901234567890";
+
+static void use_app(struct world *world) {
+    world->host.access.app = true;
+    memcpy(world->host.access.app_secret, app_secret, TOTP_SECRET_SIZE);
+    // RFC 6238: the code of this second is 050471.
+    world->host.access.wall_ms = 1111111111000u;
+}
+
+static void test_code_of_the_app_passes_once(void) {
+    struct world world;
+    waiting_for_code(&world);
+    use_app(&world);
+    enter_code(&world, "050471");
+    run(&world, 1000);
+    CHECK(world.host.access.verified);
+    CHECK(world.client.answers > 0);
+    CHECK(world.host.access.app_step == 1111111111u / TOTP_STEP_SECONDS);
+
+    waiting_for_code(&world);
+    use_app(&world);
+    world.host.access.app_step = 1111111111u / TOTP_STEP_SECONDS;
+    enter_code(&world, "050471");
+    run(&world, 1000);
+    CHECK(!world.host.access.verified);
+    CHECK(world.host.access.failures == 1);
+}
+
+static void test_shown_code_passes_with_an_app_too(void) {
+    struct world world;
+    waiting_for_code(&world);
+    use_app(&world);
+    enter_code(&world, world.host.access.code);
+    run(&world, 1000);
+    CHECK(world.host.access.verified);
+}
+
+static void test_lock_of_an_app_ends_after_a_while(void) {
+    struct world world;
+    waiting_for_code(&world);
+    use_app(&world);
+    world.host.access.failures = ACCESS_MAX_FAILURES - 1;
+    char digits[ACCESS_CODE_DIGITS + 1];
+    wrong_code(&world, digits);
+    enter_code(&world, digits);
+    run(&world, 1000);
+    CHECK(world.host.access.locked_until > world.now);
+    struct access_message hello = {.len = 2 + ACCESS_TOKEN_SIZE};
+    hello.data[1] = ACCESS_CONTINUE;
+    struct access_message reply;
+    CHECK(access_host(&world.host.access, 7, world.now, hello.data, hello.len, &reply) ==
+          ACCESS_REFUSE);
+    CHECK(access_host(&world.host.access, 8, world.host.access.locked_until, hello.data, hello.len,
+                      &reply) == ACCESS_REPLY);
+    CHECK(world.host.access.failures == 0);
+}
+
 int main(void) {
     CHECK(reco_init() == RECO_OK);
     test_no_data_without_the_code();
@@ -144,5 +201,8 @@ int main(void) {
     test_new_keys_need_no_new_code();
     test_next_connection_needs_a_new_code();
     test_token_is_needed_for_new_keys();
+    test_code_of_the_app_passes_once();
+    test_shown_code_passes_with_an_app_too();
+    test_lock_of_an_app_ends_after_a_while();
     return TEST_RESULT();
 }

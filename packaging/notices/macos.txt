@@ -13,7 +13,7 @@ Software of others in reco for macOS
 libsodium, built into reco: ISC
 Fonts of the window: Ubuntu, Noto Emoji, Hack and emoji-icon-font: their own licenses
 
-Rust libraries of the window (164):
+Rust libraries of the window (165):
 
 accesskit 0.24.1: MIT OR Apache-2.0
     no license file, Copyright The AccessKit contributors, https://github.com/AccessKit/accesskit
@@ -150,6 +150,8 @@ proc-macro2 1.0.113: MIT OR Apache-2.0
 profiling 1.0.18: MIT OR Apache-2.0
     no license file, Copyright Philip Degarmo <aclysma@gmail.com>, https://github.com/aclysma/profiling
 pxfm 0.2.4: BSD-3-Clause OR Apache-2.0
+qrcodegen 1.8.0: MIT
+    no license file, Copyright Project Nayuki, https://github.com/nayuki/QR-Code-generator
 quick-error 2.0.1: MIT/Apache-2.0
 quote 1.0.47: MIT OR Apache-2.0
 raw-window-handle 0.6.2: MIT OR Apache-2.0 OR Zlib

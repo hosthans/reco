@@ -21,7 +21,15 @@ enum tunnel_command {
     COMMAND_UNPAIR,
     COMMAND_STATUS,
     COMMAND_NETWORKS,
-    COMMAND_PASSWORD
+    COMMAND_PASSWORD,
+    COMMAND_AUTHENTICATOR
+};
+
+enum authenticator_action {
+    AUTHENTICATOR_STATUS,
+    AUTHENTICATOR_NEW,
+    AUTHENTICATOR_CONFIRM,
+    AUTHENTICATOR_OFF
 };
 
 struct tunnel_config {
@@ -43,6 +51,8 @@ struct tunnel_config {
     struct code code;
     const char *state_dir;
     char networks[CONFIG_NETWORKS_SIZE];
+    enum authenticator_action authenticator;
+    char digits[8];
 };
 
 enum config_result { CONFIG_OK, CONFIG_HELP, CONFIG_ERROR };

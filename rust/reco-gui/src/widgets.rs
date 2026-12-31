@@ -430,3 +430,24 @@ fn accept(form: &NetworkForm, shared: &[String]) -> Result<(String, usize), Stri
     }
     Ok((entry, replaced))
 }
+
+/// A QR code, dark on white in both themes, so that a phone can read it.
+pub fn qr_code(ui: &mut Ui, text: &str) {
+    let Ok(code) = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium) else {
+        return;
+    };
+    let dot = 4.0;
+    let border = 4;
+    let side = (code.size() + 2 * border) as f32 * dot;
+    let (area, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
+    ui.painter().rect_filled(area, 0.0, Color32::WHITE);
+    for y in 0..code.size() {
+        for x in 0..code.size() {
+            if code.get_module(x, y) {
+                let at = egui::vec2((x + border) as f32, (y + border) as f32) * dot;
+                let square = egui::Rect::from_min_size(area.min + at, egui::vec2(dot, dot));
+                ui.painter().rect_filled(square, 0.0, Color32::BLACK);
+            }
+        }
+    }
+}

@@ -1,14 +1,22 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use std::{ffi::OsString, path::Path, path::PathBuf, sync::Arc};
+use std::{
+    ffi::OsString,
+    fs::File,
+    path::Path,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use eframe::egui::{self, RichText};
 use reco_gui::widgets::{
     ACCENT, GREEN, GREY, NetworkForm, PasswordForm, RED, YELLOW, app_icon, apply_theme, card,
-    copy_box, input, load_mark, mark, network_editor, password_form, primary, secondary, title,
+    copy_box, input, load_mark, mark, network_editor, password_form, primary, qr_code, secondary,
+    title,
 };
 use reco_gui::{
-    link,
+    autostart, link,
     process::{
         self, Process, RelayState, Stored, Unlock, Wake, bin_dir, load_networks, program_exists,
         stored, unlock,
@@ -49,7 +57,20 @@ struct App {
     password: PasswordForm,
     was_running: (bool, bool),
     toasts: Toasts,
+    /// The secret of an authenticator app while it is being set up.
+    new_secret: Option<String>,
+    app_code: String,
+    app_failure: Option<String>,
+    autostart: bool,
+    /// Started at sign in: open the host, and again if it ends.
+    keep_open: bool,
+    retry_at: Instant,
+    retry_after: Duration,
+    start_minimized: bool,
 }
+
+const FIRST_RETRY: Duration = Duration::from_secs(10);
+const LAST_RETRY: Duration = Duration::from_secs(300);
 
 fn data_dir() -> PathBuf {
     let home = std::env::var_os("HOME")
@@ -173,7 +194,7 @@ fn status_panel(
 }
 
 impl App {
-    fn new(context: &egui::Context) -> Self {
+    fn new(context: &egui::Context, background: bool) -> Self {
         let data = data_dir();
         let locked = lock_state(&data);
         let host_stored = stored(&data.join("host"));
@@ -207,6 +228,15 @@ impl App {
             password: PasswordForm::default(),
             was_running: (false, false),
             toasts: Toasts::default(),
+            new_secret: None,
+            app_code: String::new(),
+            app_failure: None,
+            autostart: autostart::is_on(),
+            keep_open: background,
+            retry_at: Instant::now(),
+            retry_after: FIRST_RETRY,
+            // The password prompt has to be seen.
+            start_minimized: background && locked.is_none(),
         }
     }
 
@@ -278,6 +308,132 @@ impl App {
                     .add(kind, &format!("{side}: {title}"), failure.unwrap_or(text));
             }
         }
+    }
+
+    /// After `--background`: opens the host, also when the network was not ready the first time.
+    fn keep_host_open(&mut self, wake: &Wake) {
+        if !self.keep_open || self.locked.is_some() || self.host.running() {
+            return;
+        }
+        if Instant::now() < self.retry_at {
+            return;
+        }
+        self.host_stored = stored(&self.data.join("host"));
+        self.host_networks = load_networks(&self.data.join("host"));
+        if self.host_stored.relay.is_some() {
+            if !self.host_stored.paired {
+                self.keep_open = false;
+                return;
+            }
+            self.open_connection(wake);
+        }
+        self.retry_at = Instant::now() + self.retry_after;
+        self.retry_after = (self.retry_after * 2).min(LAST_RETRY);
+    }
+
+    fn unattended_card(&mut self, ui: &mut egui::Ui) {
+        let state = self.data.join("host");
+        let idle = !self.host.running();
+        card(ui, None, |ui| {
+            title(
+                ui,
+                "Without someone at this computer",
+                "An authenticator app on your phone gives the client its code, and reco can open \
+                 this host by itself.",
+            );
+            let mut on = self.autostart;
+            if ui
+                .checkbox(&mut on, "Start reco when I sign in and open this host")
+                .changed()
+            {
+                if let Err(error) = autostart::set(on) {
+                    self.toasts
+                        .add(Kind::Error, "Autostart not changed", &error.to_string());
+                }
+                self.autostart = autostart::is_on();
+            }
+            ui.label(
+                RichText::new("After a restart, the host is open once you have signed in.")
+                    .small()
+                    .color(GREY),
+            );
+            ui.separator();
+            ui.add_enabled_ui(idle, |ui| self.authenticator_form(ui, &state));
+            if !idle {
+                ui.label(
+                    RichText::new("Close the connection to change the authenticator.")
+                        .small()
+                        .color(GREY),
+                );
+            }
+        });
+    }
+
+    fn authenticator_form(&mut self, ui: &mut egui::Ui, state: &Path) {
+        if let Some(uri) = self.new_secret.clone() {
+            ui.label("1. Scan this with your authenticator app, or type the key into it.");
+            qr_code(ui, &uri);
+            let key = uri.split_once("secret=").map_or("", |parts| parts.1);
+            ui.monospace(key.split('&').next().unwrap_or(""));
+            ui.label("2. Enter the code that the app shows now.");
+            input(ui, &mut self.app_code, "123456");
+            self.app_code.retain(|c| c.is_ascii_digit());
+            self.app_code.truncate(6);
+            if let Some(failure) = &self.app_failure {
+                ui.colored_label(RED, failure);
+            }
+            ui.horizontal(|ui| {
+                if primary(ui, self.app_code.len() == 6, "Confirm").clicked() {
+                    match process::authenticator(state, &["confirm", &self.app_code]) {
+                        Ok(_) => {
+                            self.finish_authenticator(state);
+                            self.toasts.add(
+                                Kind::Success,
+                                "Authenticator on",
+                                "The client can now use the code of your app.",
+                            );
+                        }
+                        Err(_) => {
+                            self.app_failure = Some(
+                                "Wrong code. Check the time of this computer and of your phone."
+                                    .into(),
+                            );
+                        }
+                    }
+                    self.app_code.clear();
+                }
+                if secondary(ui, true, "Cancel").clicked() {
+                    self.change_authenticator(state, "off");
+                }
+            });
+        } else if self.host_stored.authenticator {
+            ui.label("Authenticator app is on: the client types its code or the one shown here.");
+            if secondary(ui, true, "Turn off the authenticator").clicked() {
+                self.change_authenticator(state, "off");
+            }
+        } else if secondary(ui, true, "Set up an authenticator app").clicked() {
+            self.change_authenticator(state, "new");
+        }
+    }
+
+    fn change_authenticator(&mut self, state: &Path, word: &str) {
+        match process::authenticator(state, &[word]) {
+            Ok(secret) => {
+                self.finish_authenticator(state);
+                self.new_secret = secret;
+            }
+            Err(error) => {
+                self.toasts
+                    .add(Kind::Error, "Authenticator not changed", &error.to_string());
+            }
+        }
+    }
+
+    fn finish_authenticator(&mut self, state: &Path) {
+        self.new_secret = None;
+        self.app_code.clear();
+        self.app_failure = None;
+        self.host_stored = stored(state);
     }
 
     fn setup_form(&mut self, ui: &mut egui::Ui, wake: &Wake) {
@@ -387,6 +543,7 @@ impl App {
                         self.open_connection(wake);
                     }
                 } else if secondary(ui, true, "Close connection").clicked() {
+                    self.keep_open = false;
                     self.host.stop();
                 }
                 if paired
@@ -426,6 +583,7 @@ impl App {
                 );
             }
         });
+        self.unattended_card(ui);
         if !paired && idle {
             ui.collapsing("Use another relay", |ui| {
                 card(ui, None, |ui| self.setup_form(ui, wake));
@@ -447,7 +605,11 @@ impl App {
 
         if self.client.state.code_needed {
             card(ui, Some(ACCENT), |ui| {
-                title(ui, "Enter the code", "The host shows 6 digits.");
+                title(
+                    ui,
+                    "Enter the code",
+                    "6 digits, shown by the host or by your authenticator app.",
+                );
                 let field = ui.add(
                     egui::TextEdit::singleline(&mut self.connection_code)
                         .hint_text(RichText::new("123456").monospace().size(28.0))
@@ -600,9 +762,6 @@ impl App {
     fn draw(&mut self, ui: &mut egui::Ui) {
         let context = ui.ctx().clone();
         let wake: Wake = Arc::new(move || context.request_repaint());
-        self.host.poll();
-        self.client.poll();
-        self.announce();
         self.refresh();
         if self.open_after_unpair && !self.host.running() {
             self.open_after_unpair = false;
@@ -711,10 +870,28 @@ fn network_hint(ui: &mut egui::Ui, process: &Process) {
 }
 
 impl eframe::App for App {
+    // Also runs while the window is minimized.
     fn logic(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
         if self.tray.is_some() {
             tray::keep_running(context);
         }
+        if std::mem::take(&mut self.start_minimized) {
+            tray::minimize(context);
+        }
+        if std::fs::remove_file(self.data.join("show")).is_ok() {
+            tray::open(context);
+        }
+        if std::fs::remove_file(self.data.join("open-host")).is_ok() {
+            self.keep_open = true;
+            self.retry_at = Instant::now();
+        }
+        let repaint = context.clone();
+        let wake: Wake = Arc::new(move || repaint.request_repaint());
+        self.host.poll();
+        self.client.poll();
+        self.announce();
+        self.keep_host_open(&wake);
+        context.request_repaint_after(Duration::from_secs(1));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -722,7 +899,27 @@ impl eframe::App for App {
     }
 }
 
+/// Only one window may run: a second would open the same host again.
+fn only_window(data: &Path, background: bool) -> Option<File> {
+    std::fs::create_dir_all(data).ok()?;
+    let lock = File::options()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(data.join("lock"))
+        .ok()?;
+    if let Err(std::fs::TryLockError::WouldBlock) = lock.try_lock() {
+        // A start at sign in must not pop up the window that already runs.
+        let wish = if background { "open-host" } else { "show" };
+        let _ = std::fs::write(data.join(wish), "");
+        std::process::exit(0);
+    }
+    Some(lock)
+}
+
 fn main() -> eframe::Result {
+    let background = std::env::args_os().any(|word| word == "--background");
+    let _lock = only_window(&data_dir(), background);
     if !program_exists(&bin_dir(), "reco") {
         eprintln!(
             "reco-gui: {} has no program `reco`, run `make` first",
@@ -756,7 +953,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|context| {
             apply_theme(&context.egui_ctx);
-            Ok(Box::new(App::new(&context.egui_ctx)))
+            Ok(Box::new(App::new(&context.egui_ctx, background)))
         }),
     )
 }

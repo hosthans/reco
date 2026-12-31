@@ -17,7 +17,7 @@ Fonts of the window: Ubuntu, Noto Emoji, Hack and emoji-icon-font: their own lic
 Wintun, the tunnel driver (wintun.dll), by WireGuard LLC: its own license,
 installed as wintun-license.txt. https://www.wintun.net/
 
-Rust libraries of the window (168):
+Rust libraries of the window (169):
 
 accesskit 0.24.1: MIT OR Apache-2.0
     no license file, Copyright The AccessKit contributors, https://github.com/AccessKit/accesskit
@@ -133,6 +133,8 @@ proc-macro2 1.0.113: MIT OR Apache-2.0
 profiling 1.0.18: MIT OR Apache-2.0
     no license file, Copyright Philip Degarmo <aclysma@gmail.com>, https://github.com/aclysma/profiling
 pxfm 0.2.4: BSD-3-Clause OR Apache-2.0
+qrcodegen 1.8.0: MIT
+    no license file, Copyright Project Nayuki, https://github.com/nayuki/QR-Code-generator
 quote 1.0.47: MIT OR Apache-2.0
 range-alloc 0.1.5: MIT OR Apache-2.0
 raw-window-handle 0.6.2: MIT OR Apache-2.0 OR Zlib

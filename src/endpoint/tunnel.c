@@ -1,5 +1,6 @@
 #include "endpoint/tunnel.h"
 
+#include "core/crypto/totp.h"
 #include "endpoint/handler.h"
 #include "platform/clock.h"
 #include "platform/log.h"
@@ -148,6 +149,7 @@ struct state_files {
     char relay[STATE_PATH_SIZE];
     char peer[STATE_PATH_SIZE];
     char networks[STATE_PATH_SIZE];
+    char authenticator[STATE_PATH_SIZE];
 };
 
 #define ENTRY_SIZE 384
@@ -183,11 +185,16 @@ static int prepare_files(const char *dir, struct state_files *files) {
     if (result == 0) {
         result = state_path(dir, "networks", files->networks, sizeof files->networks);
     }
+    if (result == 0) {
+        result =
+            state_path(dir, "authenticator", files->authenticator, sizeof files->authenticator);
+    }
     return result;
 }
 
 static int migrate_files(const struct state_files *files) {
-    const char *paths[] = {files->key, files->relay, files->peer, files->networks};
+    const char *paths[] = {files->key, files->relay, files->peer, files->networks,
+                           files->authenticator};
 #ifndef _WIN32
     if (chmod(files->networks, S_IRUSR | S_IWUSR) != 0 && errno != ENOENT) {
         log_warn("%s: %s", files->networks, strerror(errno));
@@ -250,6 +257,88 @@ static int show_networks(const struct state_files *files) {
     }
     printf("networks: %s\n", list[0] != '\0' ? list : "none");
     log_event("networks", list[0] != '\0' ? list : "none");
+    return 0;
+}
+
+// The file holds "new" or "on" and the secret. A new one counts after its first right code.
+static int load_authenticator(const struct state_files *files, uint8_t *secret, bool *on) {
+    char entry[ENTRY_SIZE];
+    int result = vault_read(files->authenticator, entry, sizeof entry);
+    *on = result == 0 && strncmp(entry, "on ", 3) == 0;
+    if (result == 0) {
+        const char *hex = *on ? entry + 3 : entry + 4;
+        size_t len = 0;
+        if ((!*on && strncmp(entry, "new ", 4) != 0) ||
+            sodium_hex2bin(secret, TOTP_SECRET_SIZE, hex, strlen(hex), "\n", &len, NULL) != 0 ||
+            len != TOTP_SECRET_SIZE) {
+            result = -EINVAL;
+            *on = false;
+        }
+    }
+    sodium_memzero(entry, sizeof entry);
+    return result;
+}
+
+static int store_authenticator(const struct state_files *files, const char *state,
+                               const uint8_t *secret) {
+    char hex[2 * TOTP_SECRET_SIZE + 1];
+    char entry[ENTRY_SIZE];
+    sodium_bin2hex(hex, sizeof hex, secret, TOTP_SECRET_SIZE);
+    snprintf(entry, sizeof entry, "%s %s\n", state, hex);
+    int result = vault_write(files->authenticator, entry);
+    sodium_memzero(hex, sizeof hex);
+    sodium_memzero(entry, sizeof entry);
+    return result;
+}
+
+static int change_authenticator(const struct tunnel_config *config,
+                                const struct state_files *files) {
+    uint8_t secret[TOTP_SECRET_SIZE] = {0};
+    bool on = false;
+    struct noise_keypair identity;
+    int result = load_identity(files, &identity);
+    sodium_memzero(&identity, sizeof identity);
+    if (result == 0 && config->authenticator == AUTHENTICATOR_NEW) {
+        randombytes_buf(secret, sizeof secret);
+        result = store_authenticator(files, "new", secret);
+        if (result == 0) {
+            char text[TOTP_TEXT_SIZE];
+            totp_text(secret, text);
+            char uri[128];
+            snprintf(uri, sizeof uri, "otpauth://totp/reco:host?secret=%s&issuer=reco", text);
+            printf("add this to your authenticator app: %s\n%s\n", text, uri);
+            printf("then run: reco authenticator confirm <code of the app>\n");
+            log_event("authenticator-uri", uri);
+            sodium_memzero(text, sizeof text);
+            sodium_memzero(uri, sizeof uri);
+        }
+    } else if (result == 0 && config->authenticator == AUTHENTICATOR_CONFIRM) {
+        result = load_authenticator(files, secret, &on);
+        uint64_t step = 0;
+        if (result == 0 &&
+            !totp_check(secret, clock_wall_ms() / 1000, (const uint8_t *)config->digits, &step)) {
+            log_error("wrong code, check the clock of this computer and of the phone");
+            sodium_memzero(secret, sizeof secret);
+            return -1;
+        }
+        if (result == 0) {
+            result = store_authenticator(files, "on", secret);
+        }
+    } else if (result == 0 && config->authenticator == AUTHENTICATOR_OFF) {
+        result = state_delete(files->authenticator);
+        result = result == -ENOENT ? 0 : result;
+    }
+    if (result == 0) {
+        int loaded = load_authenticator(files, secret, &on);
+        result = loaded == -ENOENT ? 0 : loaded;
+    }
+    sodium_memzero(secret, sizeof secret);
+    if (result != 0) {
+        log_error("authenticator: %s", strerror(-result));
+        return -1;
+    }
+    printf("authenticator: %s\n", on ? "on" : "off");
+    log_event("authenticator", on ? "on" : "off");
     return 0;
 }
 
@@ -329,6 +418,7 @@ static bool set_up(const struct tunnel_config *config, const struct state_files 
     case COMMAND_STATUS:
     case COMMAND_NETWORKS:
     case COMMAND_PASSWORD:
+    case COMMAND_AUTHENTICATOR:
         return false;
     case COMMAND_JOIN:
         if (paired) {
@@ -420,6 +510,7 @@ static bool run_loop(int udp, int sig, int tun, const struct tunnel_config *conf
             log_error("waiting: %s", strerror(-ready));
             return false;
         }
+        endpoint->access.wall_ms = clock_wall_ms();
         if ((ready & WAIT_UDP) != 0) {
             udp_receive(udp, tun, endpoint);
         }
@@ -474,6 +565,12 @@ static int show_status(const struct state_files *files) {
            fingerprint);
     log_event("relay", name[0] != '\0' ? name : "-");
     log_event("peer", peer != 0 ? "none" : peer_is_host ? "host" : "client");
+    uint8_t secret[TOTP_SECRET_SIZE];
+    bool app = false;
+    load_authenticator(files, secret, &app);
+    sodium_memzero(secret, sizeof secret);
+    printf("authenticator: %s\n", app ? "on" : "off");
+    log_event("authenticator", app ? "on" : "off");
     return 0;
 }
 
@@ -549,6 +646,10 @@ int tunnel_run(const struct tunnel_config *config) {
                                              : show_networks(&files);
         goto cleanup;
     }
+    if (config->command == COMMAND_AUTHENTICATOR) {
+        result = change_authenticator(config, &files);
+        goto cleanup;
+    }
     if (config->command == COMMAND_STATUS) {
         result = show_status(&files);
         goto cleanup;
@@ -585,6 +686,12 @@ int tunnel_run(const struct tunnel_config *config) {
     if (loaded != 0) {
         log_error("%s: %s", files.key, strerror(-loaded));
     } else if (set_up(config, &files, &endpoint, relay_name)) {
+        if (config->command == COMMAND_HOST) {
+            int app = load_authenticator(&files, endpoint.access.app_secret, &endpoint.access.app);
+            if (app != 0 && app != -ENOENT) {
+                log_warn("authenticator not used: %s", strerror(-app));
+            }
+        }
         char fingerprint[ENDPOINT_FINGERPRINT_SIZE];
         endpoint_fingerprint(endpoint.identity.public_key, fingerprint);
         log_info("this computer is %s", fingerprint);

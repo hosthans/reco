@@ -11,7 +11,7 @@ pub fn keep_running(context: &Context) {
     }
 }
 
-fn open(context: &Context) {
+pub fn open(context: &Context) {
     #[cfg(target_os = "macos")]
     if let Some(main_thread) = objc2::MainThreadMarker::new() {
         #[allow(deprecated)]
@@ -23,7 +23,7 @@ fn open(context: &Context) {
     context.request_repaint();
 }
 
-fn minimize(context: &Context) {
+pub fn minimize(context: &Context) {
     context.send_viewport_cmd(ViewportCommand::Minimized(true));
     context.request_repaint();
 }
