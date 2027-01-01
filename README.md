@@ -2,6 +2,13 @@
   <img src="packaging/icons/reco.png" alt="reco logo" width="128">
 </p>
 
+<p align="center">
+  <a href="mailto:me@hannes-weber.de?subject=Pre-Release%20Test%20Access">
+    Contact me for test access
+  </a>
+  to try the pre-release version.
+</p>
+
 <h1 align="center">reco</h1>
 
 reco is an open source project for **encrypted tunnels between two computers through a relay server**.
